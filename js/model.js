@@ -27,6 +27,11 @@ export function toUSD(amount, currency, rate) {
 // How much of an expense each member is responsible for, in cents.
 export function shares(exp, memberIds) {
   const total = toCents(exp.usd);
+  // A refund line is split exactly like the purchase it undoes, so a full refund nets to zero for both.
+  if (total < 0) {
+    const pos = shares({ ...exp, usd: -exp.usd }, memberIds);
+    return Object.fromEntries(Object.entries(pos).map(([id, c]) => [id, c === 0 ? 0 : -c]));
+  }
   if (exp.forWhom !== 'shared') return { [exp.forWhom]: total };
   const out = {};
   let assigned = 0;
@@ -37,6 +42,87 @@ export function shares(exp, memberIds) {
     assigned += out[id];
   });
   return out;
+}
+
+// ---------- split bills and refunds ----------
+//
+// Both live as optional fields on the expense, so older records need no changes:
+//   parts:   { [memberId]: { amount, categoryId|null } }   each person's own items, tax included.
+//            Whatever is left of the bill is shared 50/50.
+//   refunds: [{ id, amount, date, to, part, note }]        in the expense's currency.
+//            `to` got the money back; `part` ('shared' or a member id) is only set for split bills.
+
+const cents2 = n => Math.round(Number(n) * 100);
+
+// The pieces of a bill: [{ part, amount, cents (USD), forWhom, categoryId, split }]. USD cents add up exactly.
+export function billPieces(e) {
+  const total = toCents(e.usd);
+  if (!e.parts) return [{ part: null, amount: Number(e.amount), cents: total, forWhom: e.forWhom, categoryId: e.categoryId, split: e.split }];
+  const own = Object.entries(e.parts).filter(([, p]) => cents2(p.amount) > 0);
+  const shared = cents2(e.amount) - own.reduce((a, [, p]) => a + cents2(p.amount), 0);
+  const list = own.map(([id, p]) => ({ part: id, amount: Number(p.amount), forWhom: id, categoryId: p.categoryId || e.categoryId, split: null }));
+  if (shared !== 0) list.push({ part: 'shared', amount: shared / 100, forWhom: 'shared', categoryId: e.categoryId, split: null });
+  let left = total;
+  list.forEach((x, i) => {
+    x.cents = i === list.length - 1 ? left : Math.round((total * cents2(x.amount)) / cents2(e.amount));
+    left -= x.cents;
+  });
+  return list;
+}
+
+const refundsFor = (e, piece) => (e.refunds || []).filter(r => piece.part === null || r.part === piece.part);
+
+// How much of a piece can still be refunded, in the expense's currency.
+export function refundable(e, part = null, exceptId = null) {
+  const piece = billPieces(e).find(x => x.part === (e.parts ? part : null));
+  if (!piece) return 0;
+  return (cents2(piece.amount) - refundsFor(e, piece).filter(r => r.id !== exceptId).reduce((a, r) => a + cents2(r.amount), 0)) / 100;
+}
+
+// True when every refund still fits the bill (used when an expense is edited).
+export function refundsFit(e) {
+  const pieces = billPieces(e);
+  return (e.refunds || []).every(r => !e.parts || pieces.some(x => x.part === r.part))
+    && pieces.every(x => refundable(e, x.part) >= 0);
+}
+
+// Turn an expense into the simple lines all totals are built from.
+// Refund lines are negative and dated like the purchase, so they lower the month it was bought in.
+// A plain expense comes back as itself.
+export function lines(e) {
+  if (!e.parts && !e.refunds?.length) return [e];
+  const out = [];
+  for (const x of billPieces(e)) {
+    const base = { id: e.id, date: e.date, paidBy: e.paidBy, projectId: e.projectId, forWhom: x.forWhom, categoryId: x.categoryId, split: x.split };
+    out.push({ ...base, usd: x.cents / 100 });
+    // Converted from running totals, so refunding everything returns exactly what was charged.
+    let amt = 0, done = 0;
+    for (const r of refundsFor(e, x)) {
+      amt += cents2(r.amount);
+      const upTo = Math.round((x.cents * amt) / cents2(x.amount));
+      out.push({ ...base, usd: -(upTo - done) / 100, paidBy: r.to || e.paidBy, refund: true });
+      done = upTo;
+    }
+  }
+  return out;
+}
+
+export const refundCents = e => -lines(e).reduce((a, l) => a + (l.refund ? toCents(l.usd) : 0), 0);
+export const netCents = e => lines(e).reduce((a, l) => a + toCents(l.usd), 0);
+
+// Everything spent on one project, in cents. `expLines` are lines from lines().
+export function projectSummary(expLines, projectId, month, memberIds) {
+  const s = { total: 0, month: 0, person: Object.fromEntries(memberIds.map(id => [id, 0])), byMonth: {}, byCat: {} };
+  for (const l of expLines) {
+    if (l.projectId !== projectId) continue;
+    const c = toCents(l.usd), m = monthOf(l.date);
+    s.total += c;
+    if (m === month) s.month += c;
+    s.byMonth[m] = (s.byMonth[m] || 0) + c;
+    s.byCat[l.categoryId] = (s.byCat[l.categoryId] || 0) + c;
+    for (const [id, part] of Object.entries(shares(l, memberIds))) if (id in s.person) s.person[id] += part;
+  }
+  return s;
 }
 
 // Net position per member, in cents. Positive = others owe them.

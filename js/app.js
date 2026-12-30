@@ -3,6 +3,8 @@ import * as store from './store.js';
 import * as M from './model.js';
 import { clearRows, putRows } from './db.js';
 import { testConnection, pullRows, normalizeUrl } from './sync.js';
+import * as R from './reminders.js';
+import { createLife } from './life.js';
 
 // ---------- config & helpers ----------
 
@@ -56,6 +58,8 @@ const me = () => store.get(cfg.meId);
 const categories = () => store.all('category').filter(c => !c.archived).sort((a, b) => a.order - b.order);
 const catOf = id => store.get(id) || { emoji: '📦', name: 'Uncategorized', limits: {} };
 const expenses = () => store.all('expense');
+const lines = () => expenses().flatMap(M.lines); // split bills and refunds expanded, for all totals
+const projects = () => store.all('project').sort((a, b) => !!a.done - !!b.done || a.name.localeCompare(b.name));
 const settings = () => store.get('settings') || { rateMode: 'auto', fixedRate: 83 };
 
 function groupedCategories() {
@@ -425,6 +429,8 @@ async function unlockBio() {
 function lockNow() {
   store.lock();
   rawBits = null;
+  hmacKey = null;
+  life.reset();
   renderUnlock();
 }
 
@@ -439,13 +445,26 @@ async function afterUnlock() {
   stopSession();
   unsub = store.onChange(requestRender);
   renderMain();
+  openAddIfWanted();
   if (cfg.sync) { try { await store.sync(); } catch {} }
   await refreshRate();
   await runRecurring();
   await runPaychecks();
   renderMain();
-  syncTimer = setInterval(() => { if (!document.hidden) store.sync().catch(() => {}); }, 30000);
+  syncTimer = setInterval(() => { if (!document.hidden) store.sync().then(() => life.importWatch()).catch(() => {}); }, 30000);
+  if (R.remindersSupported()) R.refresh(syncCfgOf(cfg)).catch(() => {});
+  life.importWatch().catch(() => {});
 }
+
+// Tapping the reminder opens the "Add expense" form, after unlocking if needed.
+let wantAdd = location.hash === '#add';
+function openAddIfWanted() {
+  if (!wantAdd || !rawBits || !me()) return;
+  wantAdd = false;
+  if (location.hash) history.replaceState(null, '', './');
+  if (!$sheet.classList.contains('open')) expenseSheet(); // never replace a form you're in the middle of
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'add-expense') { wantAdd = true; openAddIfWanted(); } });
 
 async function runRecurring() {
   const due = M.dueRecurring(store.all('recurring'), store.exists);
@@ -468,7 +487,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS) { hiddenAt = null; return lockNow(); }
   hiddenAt = null;
-  store.sync().catch(() => {});
+  store.sync().then(() => life.importWatch()).catch(() => {});
 });
 
 // ---------- main app ----------
@@ -478,6 +497,7 @@ const TABS = [
   ['activity', '🧾', 'Activity'],
   ['budgets', '📊', 'Budgets'],
   ['money', '💰', 'Money'],
+  ['fitness', '💪', 'Fitness'],
   ['settle', '🤝', 'Settle'],
   ['settings', '⚙️', 'Settings'],
 ];
@@ -502,11 +522,12 @@ function renderMain() {
     </header>
     <main id="view">${VIEWS[ui.tab]()}</main>
     ${ui.tab === 'money' ? '<button class="fab" data-act="money-menu" aria-label="Add income or savings">＋</button>'
-      : ui.tab !== 'settings' ? '<button class="fab" data-act="add-expense" aria-label="Add expense">＋</button>' : ''}
+      : !['settings', 'fitness'].includes(ui.tab) ? '<button class="fab" data-act="add-expense" aria-label="Add expense">＋</button>' : ''}
     <nav class="tabs">${TABS.map(([id, icon, label]) =>
       `<button data-act="tab" data-tab="${id}" class="${ui.tab === id ? 'on' : ''}"><span>${icon}</span>${label}</button>`).join('')}</nav>`;
   if (ui.tab === 'activity') wireActivity();
   if (ui.tab === 'money') wireChart();
+  if (ui.tab === 'fitness') life.wire(document.getElementById('view'));
   window.scrollTo(0, scrollY);
 }
 
@@ -518,7 +539,7 @@ function requestRender() {
 }
 document.addEventListener('focusout', () => setTimeout(() => {
   if (ui.pendingRender && !typing()) { ui.pendingRender = false; renderMain(); }
-}, 0));
+}, 350)); // long enough that the tap that left the field still lands on its button
 
 function bar(spent, limit) {
   if (!limit) return '';
@@ -530,22 +551,24 @@ function bar(spent, limit) {
 function expenseRow(e) {
   const c = catOf(e.categoryId);
   const ids = memberIds();
-  const who = e.forWhom === 'shared'
-    ? (e.split ? `Shared ${e.split[ids[0]]}/${e.split[ids[1]]}` : 'Shared')
+  const refunded = M.refundCents(e);
+  const proj = e.projectId && store.get(e.projectId);
+  const who = e.parts ? M.billPieces(e).map(x => `${x.part === 'shared' ? 'Shared' : esc(nameOf(x.part))} ${money(x.cents)}`).join(' · ')
+    : e.forWhom === 'shared' ? (e.split ? `Shared ${e.split[ids[0]]}/${e.split[ids[1]]}` : 'Shared')
     : `${esc(nameOf(e.forWhom))}'s`;
   return `<button class="row" data-act="edit-exp" data-id="${e.id}">
     <span class="emoji">${esc(c.emoji)}</span>
-    <span class="row-main"><b>${esc(e.desc || c.name)}${e.recurringId ? ' <span class="badge">🔁</span>' : ''}</b>
+    <span class="row-main"><b>${esc(e.desc || c.name)}${e.recurringId ? ' <span class="badge">🔁</span>' : ''}${proj ? ` <span class="badge">${esc(proj.emoji)}</span>` : ''}</b>
       <small>${who} · paid by ${esc(nameOf(e.paidBy))}</small></span>
-    <span class="row-amt">${money(M.toCents(e.usd))}${e.currency === 'INR' ? `<small>${moneyIn(e.amount, 'INR')}</small>` : ''}</span>
+    <span class="row-amt">${money(M.netCents(e))}${refunded ? `<small>↩️ ${money(refunded)} back</small>` : ''}${e.currency === 'INR' ? `<small>${moneyIn(e.amount, 'INR')}</small>` : ''}</span>
   </button>`;
 }
 
 const VIEWS = {
   home() {
     const ids = memberIds();
-    const s = M.monthSummary(expenses(), ui.month, ids);
-    const owes = M.whoOwes(M.balances(expenses(), store.all('settlement'), ids));
+    const s = M.monthSummary(lines(), ui.month, ids);
+    const owes = M.whoOwes(M.balances(lines(), store.all('settlement'), ids));
     const sharedLimit = categories().reduce((a, c) => a + M.toCents(c.limits?.shared || 0), 0);
     const alerts = [];
     for (const c of categories()) {
@@ -607,7 +630,7 @@ const VIEWS = {
 
   budgets() {
     const ids = memberIds();
-    const s = M.monthSummary(expenses(), ui.month, ids);
+    const s = M.monthSummary(lines(), ui.month, ids);
     const section = (title, scope) => {
       const rows = [];
       let totS = 0, totL = 0;
@@ -632,13 +655,14 @@ const VIEWS = {
     };
     return `
       <p class="hint">Tap a category to set its monthly limits. Only categories with a limit or spending are shown. <button class="link" data-act="tab" data-tab="settings">All categories ›</button></p>
+      ${projectsSection()}
       ${section('Shared', 'shared')}
       ${ids.map(id => section(`${nameOf(id)} (personal)`, id)).join('')}`;
   },
 
   settle() {
     const ids = memberIds();
-    const owes = M.whoOwes(M.balances(expenses(), store.all('settlement'), ids));
+    const owes = M.whoOwes(M.balances(lines(), store.all('settlement'), ids));
     const hist = store.all('settlement').sort((a, b) => b.date.localeCompare(a.date));
     return `
       <section class="card hero center">
@@ -703,6 +727,8 @@ const VIEWS = {
           <form id="f-sync">${syncFields(true).replace('<details', '<div').replace('</details>', '</div>').replace(/<summary>.*?<\/summary>/, '')}<p class="err" id="err"></p><button class="primary small">Connect</button></form>`}
       </div></section>
 
+      ${reminderSection()}
+
       <section><h3>Security</h3><div class="list card">
         ${C.biometricSupported() ? `<button class="row" data-act="${cfg.bio ? 'disable-bio' : 'enroll-bio'}"><span class="emoji">🪪</span>
           <span class="row-main"><b>Face ID unlock</b><small>${cfg.bio ? 'On' : 'Off'}</small></span><span class="chev">${cfg.bio ? 'Turn off' : 'Turn on'}</span></button>` : ''}
@@ -722,6 +748,37 @@ const VIEWS = {
   },
 };
 
+const projectOwner = p => (p.owner === 'joint' ? 'Both of you' : `${nameOf(p.owner)}'s`);
+
+function projectsSection() {
+  const ls = lines();
+  const list = projects();
+  return `<section><h3>Projects</h3><div class="list card">
+    ${list.map(p => {
+      const s = M.projectSummary(ls, p.id, ui.month, memberIds());
+      return `<button class="row" data-act="open-project" data-id="${p.id}"><span class="emoji">${esc(p.emoji)}</span>
+        <span class="row-main"><b>${esc(p.name)}</b><small>${esc(projectOwner(p))} · ${p.done ? 'finished' : `${money(s.month)} this month`}</small></span>
+        <span class="row-amt">${money(s.total)}<small>so far</small></span></button>`;
+    }).join('')}
+    <button class="row add" data-act="add-project">＋ New project</button>
+  </div>${list.length ? '' : '<p class="hint">For things like home improvement or plants. You see what a project has cost so far, and it still counts in your monthly spending.</p>'}</section>`;
+}
+
+function reminderSection() {
+  const r = R.reminderState();
+  let body;
+  if (!cfg.sync) body = '<p class="muted">Connect Supabase above first. The reminder is sent from there.</p>';
+  else if (!R.remindersSupported()) body = '<p class="muted">Open the app from its Home Screen icon to use reminders (iOS 16.4 or newer).</p>';
+  else body = `<form id="f-remind">
+      <label class="inline">Remind me every day at <input type="time" name="time" value="${esc(r?.time || '21:00')}" required></label>
+      <p class="hint">${r ? 'On for this phone.' : 'Off.'} Each phone has its own reminder. It follows your phone's time zone.</p>
+      <p class="err"></p>
+      <div class="btns"><button class="primary small">${r ? 'Save time' : 'Turn on'}</button>
+        ${r ? '<button type="button" class="secondary small" data-act="remind-test">Send a test</button><button type="button" class="ghost small" data-act="remind-off">Turn off</button>' : ''}</div>
+    </form>`;
+  return `<section><h3>Daily reminder</h3><div class="card pad">${body}</div></section>`;
+}
+
 function limitSummary(c) {
   const parts = [];
   if (c.limits?.shared) parts.push(`Shared ${money(M.toCents(c.limits.shared))}`);
@@ -732,11 +789,12 @@ function limitSummary(c) {
 function activityList() {
   const q = ui.search.trim().toLowerCase();
   const items = expenses().filter(e => M.monthOf(e.date) === ui.month)
-    .filter(e => ui.filter === 'all' || e.forWhom === ui.filter)
-    .filter(e => !q || (e.desc || '').toLowerCase().includes(q) || catOf(e.categoryId).name.toLowerCase().includes(q))
+    .filter(e => ui.filter === 'all' || M.lines(e).some(l => l.forWhom === ui.filter))
+    .filter(e => !q || [e.desc, store.get(e.projectId)?.name, ...M.lines(e).map(l => catOf(l.categoryId).name)].some(t => (t || '').toLowerCase().includes(q)))
     .sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   if (!items.length) return '<p class="empty">Nothing here.</p>';
-  const total = items.reduce((a, e) => a + M.toCents(e.usd), 0);
+  // With a filter on, count only that person's (or the shared) part of split bills.
+  const total = items.flatMap(M.lines).filter(l => ui.filter === 'all' || l.forWhom === ui.filter).reduce((a, l) => a + M.toCents(l.usd), 0);
   const byDay = new Map();
   for (const e of items) { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); }
   return `<p class="hint">${items.length} expense${items.length > 1 ? 's' : ''} · ${money(total)}</p>` +
@@ -755,17 +813,25 @@ function seg(name, opts, val) {
     `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === val ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
 }
 
-function categorySelect(selected) {
-  return `<select name="categoryId">${[...groupedCategories()].map(([g, cats]) =>
+function categorySelect(selected, name = 'categoryId', none = '') {
+  return `<select name="${name}">${none ? `<option value="">${esc(none)}</option>` : ''}${[...groupedCategories()].map(([g, cats]) =>
     `<optgroup label="${esc(g)}">${cats.map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.emoji)} ${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select>`;
 }
 
-function payFields(f) {
+function payFields(f, { items = false } = {}) {
   const ms = members();
   const pct = f.split ? f.split[ms[0].id] : 50;
   return `
     <div class="field"><span class="lbl">Paid by</span>${seg('paidBy', ms.map(m => [m.id, m.name]), f.paidBy)}</div>
-    <div class="field"><span class="lbl">For</span>${seg('forWhom', [['shared', 'Both of us'], ...ms.map(m => [m.id, m.name + ' only'])], f.forWhom)}</div>
+    <div class="field"><span class="lbl">For</span>${seg('forWhom', [['shared', 'Both of us'], ...ms.map(m => [m.id, m.name + ' only']), ...(items ? [['items', 'Separate items']] : [])], f.parts ? 'items' : f.forWhom)}</div>
+    ${items ? `<div id="items-box">
+      <p class="hint">Type what each person's own items cost, <b>tax included</b>. Anything left of the total is shared 50/50.</p>
+      ${ms.map(m => `<div class="part">
+        <label class="inline">${esc(m.name)}'s items<input name="part_${m.id}" inputmode="decimal" placeholder="0.00" value="${f.parts?.[m.id]?.amount || ''}"></label>
+        <label class="part-cat"><span class="sr">Category for ${esc(m.name)}'s items</span>${categorySelect(f.parts?.[m.id]?.categoryId, `partcat_${m.id}`, 'Same category as above')}</label>
+      </div>`).join('')}
+      <div class="kv total" id="items-left"></div>
+    </div>` : ''}
     <div class="field" id="split-box"><span class="lbl">Split</span>
       ${seg('splitMode', [['equal', '50 / 50'], ['custom', 'Custom']], f.split ? 'custom' : 'equal')}
       <div id="split-custom"><input type="range" name="splitPct" min="0" max="100" step="5" value="${pct}"><div id="split-label" class="hint"></div></div>
@@ -778,6 +844,14 @@ function wirePayFields(form, getUSD) {
     const shared = form.forWhom.value === 'shared';
     const custom = form.splitMode.value === 'custom';
     form.querySelector('#split-box').hidden = !shared;
+    const box = form.querySelector('#items-box');
+    if (box) {
+      box.hidden = form.forWhom.value !== 'items';
+      const left = itemsLeft(Object.fromEntries(new FormData(form)));
+      const row = form.querySelector('#items-left');
+      row.innerHTML = `<span>${left < 0 ? 'More than the total by' : 'Shared by both'}</span><span>${moneyIn(Math.abs(left), form.currency.value)}</span>`;
+      row.classList.toggle('neg', left < 0);
+    }
     form.querySelector('#split-custom').hidden = !custom;
     const pct = Number(form.splitPct.value);
     const usd = getUSD();
@@ -790,8 +864,23 @@ function wirePayFields(form, getUSD) {
   return update;
 }
 
+// What's left of the bill after each person's own items (in the bill's currency).
+const itemsLeft = fd => Math.round(((parseNum(fd.amount) || 0) - members().reduce((a, m) => a + (parseNum(fd['part_' + m.id]) || 0), 0)) * 100) / 100;
+
 function readPay(fd) {
   const ms = members();
+  if (fd.forWhom === 'items') {
+    const parts = {};
+    for (const m of ms) {
+      const raw = String(fd['part_' + m.id] ?? '').trim();
+      const v = raw ? parseNum(raw) : 0;
+      if (!(v >= 0)) throw new Error(`${m.name}'s amount doesn't look right.`);
+      if (v > 0) parts[m.id] = { amount: Math.round(v * 100) / 100, categoryId: fd['partcat_' + m.id] || null };
+    }
+    if (!Object.keys(parts).length) throw new Error("Enter at least one person's items.");
+    if (itemsLeft(fd) < 0) throw new Error("The separate items add up to more than the total.");
+    return { paidBy: fd.paidBy, forWhom: 'shared', split: null, parts };
+  }
   const split = fd.forWhom === 'shared' && fd.splitMode === 'custom' && Number(fd.splitPct) !== 50
     ? { [ms[0].id]: Number(fd.splitPct), [ms[1].id]: 100 - Number(fd.splitPct) } : null;
   return { paidBy: fd.paidBy, forWhom: fd.forWhom, split };
@@ -834,19 +923,23 @@ function bindForm(id, handler, busyText) {
   return form;
 }
 
-function expenseSheet(existing) {
+function expenseSheet(existing, preset = {}) {
   const thisMonth = M.monthOf(M.todayISO());
   const f = existing || {
     date: ui.month === thisMonth ? M.todayISO() : `${ui.month}-01`, currency: 'USD', paidBy: cfg.meId,
     forWhom: 'shared', split: null, desc: '', amount: '',
     categoryId: [localStorage.getItem('ob.lastCat'), categories().find(c => c.name === 'Groceries')?.id]
       .find(id => id && store.get(id) && !store.get(id).archived) || categories()[0]?.id,
+    ...preset,
   };
+  const projList = projects().filter(p => !p.done || p.id === f.projectId);
+  const refunds = existing?.refunds || [];
   openSheet(`
     ${sheetHead(existing ? 'Edit expense' : 'Add expense')}
     <form id="f-exp">
       ${existing ? '' : `<button type="button" class="scan" id="scan-btn">📷 Scan a receipt</button>
-        <input type="file" accept="image/*" id="scan-file" hidden><p class="hint" id="scan-status"></p>`}
+        <input type="file" accept="image/*" id="scan-file" hidden><p class="hint" id="scan-status"></p>
+        <p class="hint">Got money back? <button type="button" class="link" data-act="pick-refund">Record a refund ›</button></p>`}
       <div class="amount-row">
         <input name="amount" inputmode="decimal" placeholder="0.00" required value="${f.amount}" aria-label="Amount">
         ${seg('currency', [['USD', '$ USD'], ['INR', '₹ INR']], f.currency)}
@@ -854,8 +947,14 @@ function expenseSheet(existing) {
       <p class="hint" id="conv"></p>
       <label>Description<input name="desc" value="${esc(f.desc)}" placeholder="e.g. Dinner with friends (our share)"></label>
       <label>Category${categorySelect(f.categoryId)}</label>
+      ${projList.length ? `<label>Project<select name="projectId"><option value="">No project</option>${projList.map(p =>
+        `<option value="${p.id}" ${p.id === f.projectId ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)} (${esc(projectOwner(p))})</option>`).join('')}</select></label>` : ''}
       <label>Date<input type="date" name="date" value="${f.date}" required></label>
-      ${payFields(f)}
+      ${payFields(f, { items: true })}
+      ${existing ? `<div class="field"><span class="lbl">Refunds</span><div class="list card inset">
+        ${refunds.map(r => `<button type="button" class="row" data-act="edit-refund" data-id="${existing.id}" data-r="${r.id}"><span class="emoji">↩️</span>
+          <span class="row-main"><b>${moneyIn(r.amount, existing.currency)} back</b><small>${dateLabel(r.date)} · to ${esc(nameOf(r.to))}${r.note ? ' · ' + esc(r.note) : ''}</small></span><span class="chev">›</span></button>`).join('')}
+        <button type="button" class="row add" data-act="add-refund" data-id="${existing.id}">＋ Add a refund</button></div></div>` : ''}
       ${f.recurringId ? `<p class="hint">🔁 Added automatically from the recurring expense "${esc(store.get(f.recurringId)?.desc || '')}". If you paid a different amount this month, change it here.</p>` : ''}
       <p class="err" id="err"></p>
       <button class="primary">${existing ? 'Save changes' : 'Add expense'}</button>
@@ -877,6 +976,13 @@ function expenseSheet(existing) {
   form.addEventListener('input', updateConv);
   form.addEventListener('change', updateConv);
   updateConv();
+  // Picking a project sets who it's for: yours, theirs, or both equally. It can still be changed.
+  form.projectId?.addEventListener('change', () => {
+    const p = store.get(form.projectId.value);
+    if (!p || form.forWhom.value === 'items') return;
+    form.querySelector(`input[name=forWhom][value="${p.owner === 'joint' ? 'shared' : p.owner}"]`).checked = true;
+    if (p.owner === 'joint') form.querySelector('input[name=splitMode][value=equal]').checked = true;
+  });
   wirePayFields(form, () => getUSD().usd || 0);
   if (!existing) setTimeout(() => form.amount.focus(), 250);
 
@@ -914,15 +1020,146 @@ function expenseSheet(existing) {
     const amount = parseNum(fd.amount);
     if (!(amount > 0)) throw new Error('Enter an amount.');
     const { usd, rate } = getUSD();
-    await store.save({
-      ...(existing || { id: newId('exp'), type: 'expense' }),
-      amount, currency: fd.currency, rate, usd, desc: fd.desc.trim(), categoryId: fd.categoryId, date: fd.date,
+    // Start from the latest copy, in case the other phone changed it while this form was open.
+    const { parts: _old, ...base } = existing ? store.get(existing.id) || existing : { id: newId('exp'), type: 'expense' };
+    const rec = {
+      ...base, amount, currency: fd.currency, rate, usd, desc: fd.desc.trim(), categoryId: fd.categoryId, date: fd.date,
       ...readPay(fd),
-    });
+    };
+    if (fd.projectId !== undefined) { if (fd.projectId) rec.projectId = fd.projectId; else delete rec.projectId; }
+    if (rec.refunds?.length) {
+      if (fd.currency !== base.currency) throw new Error('This has a refund, so its currency can\'t change. Delete the refund first.');
+      if (!M.refundsFit(rec)) throw new Error('The refunds on this no longer fit these amounts. Change or delete the refund first.');
+      if (rec.paidBy !== base.paidBy) rec.refunds = rec.refunds.map(r => (r.to === base.paidBy ? { ...r, to: rec.paidBy } : r));
+    }
+    await store.save(rec);
     localStorage.setItem('ob.lastCat', fd.categoryId);
     closeSheet();
     toast(existing ? 'Saved' : 'Expense added');
   });
+}
+
+// ---------- refunds ----------
+
+function pickRefundSheet() {
+  openSheet(`${sheetHead('What was refunded?')}
+    <p class="hint">Pick the original purchase. The refund comes off the month you bought it in.</p>
+    <input class="search" id="rf-search" type="search" placeholder="Search all purchases" aria-label="Search all purchases">
+    <div id="rf-list"></div>
+    <p class="hint">Not here? Add the purchase first, with its original date, then add the refund to it.</p>`);
+  const input = document.getElementById('rf-search');
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const hits = expenses().filter(e => M.netCents(e) > 0)
+      .filter(e => !q || `${e.desc || ''} ${catOf(e.categoryId).name} ${e.amount}`.toLowerCase().includes(q))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts).slice(0, 40);
+    document.getElementById('rf-list').innerHTML = hits.length ? `<div class="list card inset">${hits.map(e => `
+      <button class="row" data-act="add-refund" data-id="${e.id}"><span class="emoji">${esc(catOf(e.categoryId).emoji)}</span>
+        <span class="row-main"><b>${esc(e.desc || catOf(e.categoryId).name)}</b><small>${new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</small></span>
+        <span class="row-amt">${money(M.netCents(e))}</span></button>`).join('')}</div>` : '<p class="empty">Nothing found.</p>';
+  };
+  input.addEventListener('input', draw);
+  draw();
+}
+
+function refundSheet(exp, existing) {
+  if (!exp) return toast('That purchase was deleted.');
+  const ms = members();
+  const pieces = M.billPieces(exp).filter(x => existing?.part === x.part || M.refundable(exp, x.part) > 0);
+  if (!pieces.length) return toast('This purchase is already fully refunded.');
+  const f = existing || { amount: '', date: M.todayISO(), to: exp.paidBy, part: pieces[0].part, note: '' };
+  const label = x => (x === 'shared' ? 'Shared items' : `${nameOf(x)}'s items`);
+  openSheet(`
+    ${sheetHead(existing ? 'Edit refund' : 'Add a refund')}
+    <p class="muted">${esc(exp.desc || catOf(exp.categoryId).name)} · ${moneyIn(exp.amount, exp.currency)} · ${dateLabel(exp.date)}</p>
+    <form id="f-refund">
+      ${exp.parts ? `<div class="field"><span class="lbl">Whose items were returned?</span>${seg('part', pieces.map(x => [x.part, label(x.part)]), f.part)}</div>` : ''}
+      <div class="amount-row"><input name="amount" inputmode="decimal" placeholder="0.00" required value="${f.amount}" aria-label="Refund amount">
+        <button type="button" class="secondary small" id="rf-full">Full amount</button></div>
+      <p class="hint" id="rf-max"></p>
+      <div class="field"><span class="lbl">Who got the money back?</span>${seg('to', ms.map(m => [m.id, m.name]), f.to)}</div>
+      <label>Date you got it<input type="date" name="date" value="${f.date}" required></label>
+      <label>Note<input name="note" value="${esc(f.note || '')}" placeholder="e.g. Returned jacket"></label>
+      <p class="hint">This lowers ${monthLabel(M.monthOf(exp.date))}'s spending and updates who owes whom.</p>
+      <p class="err" id="err"></p>
+      <button class="primary">${existing ? 'Save changes' : 'Add refund'}</button>
+      ${existing ? '<button type="button" class="danger" id="rf-del">Delete refund</button>' : ''}
+    </form>`);
+  const form = document.getElementById('f-refund');
+  const part = () => (exp.parts ? form.part.value : null);
+  const max = (e = exp) => M.refundable(e, part(), existing?.id);
+  const upd = () => { form.querySelector('#rf-max').textContent = `Up to ${moneyIn(max(), exp.currency)}${exp.currency === 'INR' ? `, at the rate from the purchase (₹${Number(exp.rate).toFixed(2)} = $1)` : ''}`; };
+  form.addEventListener('change', upd);
+  upd();
+  form.querySelector('#rf-full').addEventListener('click', () => { form.amount.value = max().toFixed(2); });
+  form.querySelector('#rf-del')?.addEventListener('click', async () => {
+    if (!confirm('Delete this refund?')) return;
+    const now = store.get(exp.id);
+    if (now) await store.save({ ...now, refunds: (now.refunds || []).filter(r => r.id !== existing.id) });
+    closeSheet();
+    toast('Refund deleted');
+  });
+  bindForm('f-refund', async fd => {
+    const now = store.get(exp.id); // latest copy: the other phone may have changed it
+    if (!now) throw new Error('That purchase was deleted.');
+    if (!!now.parts !== !!exp.parts) throw new Error('That purchase just changed. Close this and open it again.');
+    const amount = Math.round(parseNum(fd.amount) * 100) / 100;
+    if (!(amount > 0)) throw new Error('Enter the refund amount.');
+    if (amount > max(now)) throw new Error(`That's more than the ${moneyIn(max(now), now.currency)} left to refund.`);
+    const r = { id: existing?.id || newId('rf'), amount, date: fd.date, to: fd.to, note: fd.note.trim(), ...(now.parts ? { part: fd.part } : {}) };
+    const list = now.refunds || [];
+    await store.save({ ...now, refunds: list.some(x => x.id === r.id) ? list.map(x => (x.id === r.id ? r : x)) : [...list, r] });
+    closeSheet();
+    toast(existing ? 'Saved' : 'Refund added');
+  });
+}
+
+// ---------- projects ----------
+
+function projectSheet(existing) {
+  const f = existing || { emoji: '🏠', name: '', owner: 'joint' };
+  const used = existing && expenses().some(e => e.projectId === existing.id);
+  openSheet(`
+    ${sheetHead(existing ? 'Edit project' : 'New project')}
+    <form id="f-proj">
+      <div class="emoji-row"><input name="emoji" class="emoji-in" value="${esc(f.emoji)}" maxlength="8" aria-label="Emoji">
+        <label>Name<input name="name" required value="${esc(f.name)}" placeholder="e.g. Home improvement, Plants"></label></div>
+      <div class="field"><span class="lbl">Whose project is it?</span>${seg('owner', [['joint', 'Both of us'], ...members().map(m => [m.id, m.name])], f.owner)}</div>
+      <p class="hint">Spending on a joint project is split equally between you. Spending on a personal project counts for that person only.${existing ? ' Changing this affects new expenses, not ones already added.' : ''}</p>
+      ${existing ? `<label class="check"><input type="checkbox" name="done" ${f.done ? 'checked' : ''}> Finished (hide it when adding expenses)</label>` : ''}
+      <p class="err" id="err"></p>
+      <button class="primary">${existing ? 'Save changes' : 'Create project'}</button>
+      ${existing && !used ? '<button type="button" class="danger" id="pj-del">Delete project</button>' : ''}
+    </form>`);
+  document.getElementById('pj-del')?.addEventListener('click', async () => {
+    if (!confirm('Delete this project?')) return;
+    await store.remove(existing);
+    closeSheet();
+  });
+  bindForm('f-proj', async fd => {
+    if (!fd.name.trim()) throw new Error('Enter a name.');
+    await store.save({ ...(existing || { id: newId('proj'), type: 'project' }), emoji: fd.emoji.trim() || '📁', name: fd.name.trim(), owner: fd.owner, done: fd.done === 'on' });
+    closeSheet();
+    toast(existing ? 'Saved' : 'Project created. Pick it when you add an expense.', 3500);
+  });
+}
+
+function projectDetailSheet(p) {
+  if (!p) return;
+  const s = M.projectSummary(lines(), p.id, ui.month, memberIds());
+  const list = expenses().filter(e => e.projectId === p.id).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+  const months = Object.entries(s.byMonth).sort((a, b) => b[0].localeCompare(a[0]));
+  const cats = Object.entries(s.byCat).sort((a, b) => b[1] - a[1]);
+  openSheet(`
+    ${sheetHead(`${esc(p.emoji)} ${esc(p.name)}`)}
+    <p class="muted">${esc(projectOwner(p))}${p.done ? ' · finished' : ''}</p>
+    <div class="big-mid">${money(s.total)}</div><small class="muted">spent so far, after refunds</small>
+    ${list.length ? `<h3>Whose budget it came from</h3>${memberIds().map(id => kv(esc(nameOf(id)), s.person[id])).join('')}
+      <h3>By month</h3>${months.map(([m, c]) => kv(monthLabel(m), c)).join('')}
+      <h3>By category</h3>${cats.map(([id, c]) => kv(`${esc(catOf(id).emoji)} ${esc(catOf(id).name)}`, c)).join('')}` : '<p class="empty">Nothing added yet.</p>'}
+    ${p.done ? '' : `<button class="primary" data-act="add-to-project" data-id="${p.id}">＋ Add expense</button>`}
+    <button class="secondary" data-act="edit-project" data-id="${p.id}">Edit project</button>
+    ${list.length ? `<h3>Expenses</h3>${list.map((e, i) => (i && list[i - 1].date === e.date ? '' : `<div class="day">${dateLabel(e.date)}</div>`) + `<div class="list card inset">${expenseRow(e)}</div>`).join('')}` : ''}`);
 }
 
 function recurringSheet(existing) {
@@ -1007,7 +1244,7 @@ function categorySheet(existing) {
 
 function settleSheet(existing) {
   const ms = members();
-  const owes = M.whoOwes(M.balances(expenses(), store.all('settlement'), memberIds()));
+  const owes = M.whoOwes(M.balances(lines(), store.all('settlement'), memberIds()));
   const f = existing || { from: owes?.from || ms[1].id, usd: owes ? owes.cents / 100 : '', date: M.todayISO(), note: '' };
   openSheet(`
     ${sheetHead(existing ? 'Payment' : 'Record a payment')}
@@ -1094,8 +1331,10 @@ async function resetDevice() {
     : 'Remove all budget data from this phone? This phone is not syncing, so without a backup file the data is GONE.';
   if (!confirm(msg)) return;
   stopSession();
+  if (R.reminderState()) await R.turnOff(syncCfgOf(cfg)).catch(() => {});
   store.lock();
   rawBits = null;
+  hmacKey = null;
   await clearRows();
   Object.keys(localStorage).filter(k => k.startsWith('ob.')).forEach(k => localStorage.removeItem(k));
   cfg = null;
@@ -1128,6 +1367,16 @@ const ACTIONS = {
   'edit-settle': d => settleSheet(store.get(d.id)),
   'edit-name': d => nameSheet(store.get(d.id)),
   'close-sheet': closeSheet,
+  'remind-test': () => { toast('Sending…'); return R.sendTest(syncCfgOf(cfg)).then(() => toast('Sent. It should appear in a few seconds.', 4000), e => toast(e.message, 5000)); },
+  'remind-off': () => R.turnOff(syncCfgOf(cfg)).then(() => { renderMain(); toast('Reminder is off'); }, e => toast(e.message, 5000)),
+  'pick-refund': pickRefundSheet,
+  'add-refund': d => refundSheet(store.get(d.id)),
+  'edit-refund': d => { const e = store.get(d.id); refundSheet(e, e?.refunds?.find(r => r.id === d.r)); },
+  'add-project': () => projectSheet(),
+  'edit-project': d => projectSheet(store.get(d.id)),
+  'open-project': d => projectDetailSheet(store.get(d.id)),
+  'add-to-project': d => { const p = store.get(d.id); const last = expenses().filter(e => e.projectId === p.id).sort((x, y) => y.ts - x.ts)[0]?.categoryId;
+    expenseSheet(null, { projectId: p.id, forWhom: p.owner === 'joint' ? 'shared' : p.owner, ...(store.get(last) && !store.get(last).archived ? { categoryId: last } : {}) }); },
   invite: inviteSheet,
   'share-invite': async () => {
     try { await navigator.share({ text: document.getElementById('invite-code').value }); } catch {}
@@ -1171,6 +1420,21 @@ document.addEventListener('submit', async e => {
     await refreshRate();
     renderMain();
     toast('Currency settings saved');
+  } else if (e.target.id === 'f-remind') {
+    e.preventDefault();
+    const btn = e.target.querySelector('.primary');
+    const err = e.target.querySelector('.err');
+    btn.disabled = true;
+    err.textContent = '';
+    try {
+      await R.turnOn(syncCfgOf(cfg), e.target.time.value);
+      document.activeElement?.blur();
+      renderMain();
+      toast('Reminder is on');
+    } catch (ex) {
+      err.textContent = ex.message;
+      btn.disabled = false;
+    }
   } else if (e.target.id === 'f-sync') {
     e.preventDefault();
     const form = e.target;
@@ -1238,7 +1502,7 @@ function accountContribs(month) {
 
 function monthCashFlow(month) {
   const ids = memberIds();
-  const sp = M.monthSummary(expenses(), month, ids);
+  const sp = M.monthSummary(lines(), month, ids);
   return M.cashFlow(incomes(), store.all('contribution'), month, ids, Object.fromEntries(ids.map(id => [id, sp.person[id].total])));
 }
 
@@ -1304,8 +1568,8 @@ VIEWS.money = function () {
     <section><h3>Moved to savings this month</h3><div class="list card">
       ${transfers.map(k => {
         const a = store.get(k.accountId);
-        return `<button class="row" data-act="edit-contrib" data-id="${k.id}"><span class="emoji">${ACCOUNT_KINDS[a?.kind]?.[0] || '💰'}</span>
-          <span class="row-main"><b>${esc(a?.name || 'Account')}</b><small>${esc(ownerLabel(k.memberId))} · ${dateLabel(k.date)}${k.note ? ' · ' + esc(k.note) : ''}</small></span>
+        return `<button class="row" data-act="edit-contrib" data-id="${k.id}"><span class="emoji">${k.fund ? '💍' : ACCOUNT_KINDS[a?.kind]?.[0] || '💰'}</span>
+          <span class="row-main"><b>${k.fund ? 'Wedding fund' : esc(a?.name || 'Account')}</b><small>${esc(ownerLabel(k.memberId))} · ${dateLabel(k.date)}${k.note ? ' · ' + esc(k.note) : ''}</small></span>
           <span class="row-amt">${moneyIn(k.amount, k.currency)}</span></button>`;
       }).join('')}
       <button class="row add" data-act="add-contrib">＋ Add to savings / investments</button>
@@ -1520,7 +1784,7 @@ function extraIncomeSheet(existing) {
       <label>Type<select name="source">${EXTRA_SOURCES.map(s => `<option ${s === f.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
       <label>Note<input name="desc" value="${esc(f.desc || '')}" placeholder="e.g. Q3 bonus, Etsy sales"></label>
       <label>Date<input type="date" name="date" value="${f.date}" required></label>
-      <p class="hint">Enter what you actually received (after any tax withheld).</p>
+      <p class="hint">Enter what you actually received (after any tax withheld). Returned something you bought? Open that expense and add a refund there instead, so it isn't counted twice.</p>
       <p class="err" id="err"></p>
       <button class="primary">${existing ? 'Save changes' : 'Add income'}</button>
       ${existing ? '<button type="button" class="danger" data-act="del-extra">Delete</button>' : ''}
@@ -1683,13 +1947,30 @@ Object.assign(ACTIONS, {
   'pick-balance': pickBalanceSheet,
   'add-contrib': () => contributionSheet(),
   'contrib-to': d => contributionSheet(null, d.id),
-  'edit-contrib': d => contributionSheet(store.get(d.id)),
+  'edit-contrib': d => { const k = store.get(d.id); k.fund ? life.depositSheet(k) : contributionSheet(k); },
   'del-bal': async (d, el) => {
     if (!confirm('Delete this balance entry?')) return;
     await store.remove(store.get(d.id));
     el.closest('.row').remove();
   },
 });
+
+// ---------- fitness ----------
+
+// Record ids for fitness are keyed hashes: both phones get the same id, and Supabase learns nothing from it.
+let hmacKey = null;
+async function hid(label) {
+  hmacKey ||= crypto.subtle.importKey('raw', rawBits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', await hmacKey, new TextEncoder().encode('our-budget-id:' + label));
+  return 'r_' + [...new Uint8Array(sig).slice(0, 16)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const life = createLife({
+  esc, money, seg, sheetHead, openSheet, closeSheet, bindForm, toast, parseNum, newId, hid, members, nameOf, dateLabel,
+  render: renderMain, randomHex: C.randomHex, meId: () => cfg.meId, sync: () => syncCfgOf(cfg), rate: () => currentRate().rate,
+});
+VIEWS.fitness = life.view;
+Object.assign(ACTIONS, life.actions);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 

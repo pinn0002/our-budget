@@ -1,9 +1,9 @@
 // Offline support. Network-first for the app's own files, falling back to cache.
 // Never touches Supabase or exchange-rate requests.
-const CACHE = 'our-budget-v2';
+const CACHE = 'our-budget-v4';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/ocr.js', 'js/store.js', 'js/sync.js',
+  'js/app.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/ocr.js', 'js/reminders.js', 'js/life.js', 'js/plan.js', 'js/watch.js', 'js/store.js', 'js/sync.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -35,4 +35,19 @@ self.addEventListener('fetch', e => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
     return res;
   }).catch(() => caches.match(e.request).then(hit => hit || caches.match('index.html'))));
+});
+
+// Daily reminder. The push itself is empty; the text lives here on the phone.
+self.addEventListener('push', e => {
+  e.waitUntil(self.registration.showNotification('Our Budget', {
+    body: 'Anything you spent today? Tap to add it.', icon: 'icons/icon-192.png', tag: 'daily-reminder',
+  }));
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async list => {
+    if (list[0]) { list[0].postMessage('add-expense'); return list[0].focus(); }
+    return self.clients.openWindow('./#add');
+  }));
 });

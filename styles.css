@@ -247,3 +247,51 @@ details summary { color: var(--accent); font-weight: 600; padding: 14px 0 4px; c
   position: absolute; top: -6px; transform: translate(-50%, -100%); background: var(--text); color: var(--bg);
   padding: 6px 10px; border-radius: 8px; font-size: 13px; text-align: center; pointer-events: none; white-space: nowrap;
 }
+
+/* ---------- split bills, refunds, projects ---------- */
+.seg:has(> label:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; }
+.part { border-top: 1px solid var(--line); padding: 4px 0 10px; }
+.part-cat { margin-top: 4px; }
+#items-left { font-size: 15px; }
+.list.card.inset { background: var(--bg); margin: 6px 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.field + .amount-row { margin-top: 14px; }
+
+/* ---------- fitness ---------- */
+.tabs button { min-width: 0; }
+.lf-subs { margin-bottom: 4px; }
+.lf-hero { background: #0f5f59; color: #fff; }
+.lf-hero h2 { margin: 6px 0; }
+.lf-hero p { font-size: 14px; margin: 0; }
+.lf-hero svg { display: block; width: 100%; margin: 8px 0; }
+.lf-nav { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; text-align: center; }
+.lf-nav button { font-size: 26px; line-height: 1; min-height: 40px; color: inherit; }
+.lf-who { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lf-who button { background: var(--card); border: 2px solid transparent; border-radius: 12px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: baseline; color: var(--text); }
+.lf-who [aria-pressed=true] { border-color: var(--accent); }
+.lf-who small { color: var(--muted); }
+.lf-row:disabled { opacity: .6; }
+.tick { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--muted); display: grid; place-items: center; }
+.tick svg { width: 18px; opacity: 0; color: var(--card); }
+.on > .tick { background: var(--accent); border-color: var(--accent); }
+.on > .tick svg { opacity: 1; }
+.lf-ex { padding: 14px 0; border-top: 1px solid var(--line); }
+.lf-sets { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.lf-sets label { margin-top: 8px; font-size: 13px; min-width: 0; }
+.lf-sets input { min-width: 0; width: 100%; }
+.lf-up { color: var(--over); }
+.lf-five { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 6px; }
+.lf-five button { border: 1.5px solid var(--line); border-radius: 10px; min-height: 48px; font-size: 18px; font-weight: 600; color: var(--text); }
+.lf-five [aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--card); }
+.lf-year { display: grid; grid-template-columns: 26px repeat(13, 1fr); gap: 4px; margin: 12px 0; align-items: center; font-size: 12px; }
+.lf-year i { height: 28px; border-radius: 3px; background: #ffffff2e; display: flex; align-items: flex-end; overflow: hidden; }
+.lf-year u { width: 100%; background: #ffd93b; }
+.lf-year .now { outline: 2px solid #fff; }
+.lf-latest { margin: 0; }
+.lf-goals { margin: 8px 0 0; }
+.lf-goals div { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.lf-goals dt { font-weight: 600; }
+.lf-goals dd { margin: 0; }
+.btn-l { margin: 0; width: auto; cursor: pointer; }
+.card > h3:first-child { margin: 0 0 6px; }
+.lf-who { margin-top: 12px; }

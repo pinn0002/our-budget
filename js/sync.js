@@ -1,7 +1,7 @@
 // Talks to your own Supabase project over its REST API.
 // Supabase only ever receives: household id (random), record id, ciphertext, timestamp.
 
-function headers(cfg, extra = {}) {
+export function headers(cfg, extra = {}) {
   const h = { apikey: cfg.key, 'x-household': cfg.household, 'Content-Type': 'application/json', ...extra };
   // Legacy anon keys are JWTs and go in Authorization too; new publishable keys must not.
   if (!cfg.key.startsWith('sb_')) h.Authorization = 'Bearer ' + cfg.key;

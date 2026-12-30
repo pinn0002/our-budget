@@ -7,6 +7,11 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 - **Receipt scanning happens on your phone.** The photo never gets uploaded anywhere.
 - **Face ID unlock.** You enter the passphrase once on each phone and use Face ID after that (needs iOS 18 or newer).
 - **Splitting is built in.** Mark each expense as shared (50/50 or a custom split) or personal. The app keeps a running "who owes whom" total and lets you record payments to settle up.
+- **Split bills.** One receipt with both your things on it? Choose *For → Separate items* and type each person's part, tax included. Anything left is shared 50/50.
+- **Refunds.** Open the purchase and tap *Add a refund*. It lowers the month you bought it in and updates who owes whom.
+- **Projects (Budgets tab).** Track what home improvement, plants and so on have cost. A project is yours, your partner's, or joint (split equally), and still counts in your monthly spending.
+- **Daily reminder.** A notification at 9pm, or any time you pick (optional, see below).
+- **Fitness.** A 2027 workout plan with weights and reps, habits, a weekly barbell you both fill, check-ins, progress charts, quarterly goals and a wedding fund. Apple Watch workouts can check themselves off (optional, see below).
 - **USD and INR.** Enter expenses in either currency. Budgets and totals show in USD, using the daily rate or a fixed rate you set.
 - **Monthly limits.** Set shared limits per category, plus personal limits for each of you.
 - **Recurring expenses.** Rent and subscriptions are added automatically each month. You can edit any month's amount.
@@ -22,6 +27,9 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 |---|---|---|
 | GitHub Pages | The app's code (it's the web host) | Any of your data |
 | Supabase | A random household id, record ids, timestamps, encrypted data | Amounts, names, categories, descriptions, anything else |
+| Supabase, only if you turn on the reminder | Each phone's notification address, time zone and reminder time | Anything about your spending |
+| Supabase, only if you connect an Apple Watch | When each workout ended, plus minutes, calories and type if you send them, **readable until that person next opens the app**, then deleted | Your budget, weights, reps, check-ins and goals |
+| Apple's notification service, same | That a notification was sent to your phone | Its text (it's sent empty; the words are stored on your phone) |
 | frankfurter.dev | A request for the USD/INR rate, once a day | Anything about you |
 | cdn.jsdelivr.net | A download of the scanner engine, the first time you scan | Your receipt photos |
 
@@ -63,6 +71,48 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 That's it. Changes sync within a few seconds whenever the app is open.
 
 ---
+
+## Updating an app you already use
+
+Your data isn't in these files, so replacing them doesn't touch it. **Don't** use *Remove from this phone*, and don't delete the Home Screen icon.
+
+1. In the app: **Settings → Backup → Export encrypted backup**, and save the file.
+2. On GitHub, open your repo → **Add file → Upload files**, and drag in everything inside this folder, replacing the old files. Click **Commit changes**.
+3. Wait about 2 minutes. On **both** phones, close the app fully and open it again. You should see a **Fitness** tab, and **Projects** under *Budgets*. Update both phones before adding anything new, because the old version doesn't understand it.
+
+To undo, put the old files back. Entries stay, but the old version ignores refunds and shows split bills as 50/50.
+
+## Daily reminder (optional, about 5 minutes)
+
+1. In Supabase, open **SQL Editor → New query**, paste everything from [`supabase/reminders.sql`](supabase/reminders.sql), and click **Run**. It only adds new tables.
+2. Open **Edge Functions → Deploy a new function → Via Editor**. Name it exactly `reminders`, replace the sample code with everything from [`supabase/functions/reminders/index.ts`](supabase/functions/reminders/index.ts), and deploy.
+3. In that function's settings, turn **off** *Verify JWT*, and save.
+4. On each phone, open the app from its Home Screen icon: **Settings → Daily reminder → Turn on**, tap **Allow**, then **Send a test**.
+
+The reminder can arrive up to 5 minutes after the time you pick. It follows your phone's time zone once you open the app after travelling.
+
+## Fitness: bring in your plan
+
+On **one** phone, open **Fitness → Import plan file** and choose your plan file (`life-os-plan.json`). It syncs to the other phone.
+
+**Never upload the plan file to GitHub.** This repo is public, and the file holds your personal goals. Once imported, the goals are encrypted like everything else.
+
+The workout routine itself (exercises, sets, dates) is in `js/plan.js`.
+
+## Apple Watch (optional)
+
+A web app can't read the Apple Watch directly, so an iPhone Shortcut tells it when a workout ends.
+
+**Once, in Supabase:**
+
+1. **SQL Editor → New query**: paste everything from [`supabase/watch.sql`](supabase/watch.sql) and click **Run**. It only adds new tables.
+2. Deploy the `reminders` function exactly as in steps 2 and 3 of "Daily reminder" above. The reminder and the Watch share it. **If you deployed it before, replace its code with the new version.** Keep *Verify JWT* off.
+
+**On each phone:**
+
+3. In the app, open **Fitness → Today → Apple Watch** (at the bottom) → **Create my link**, then follow the steps shown there. Each person uses their own link.
+
+This checks off the workout. Bringing in minutes and calories too needs the free *Actions* app (iOS 26), because Apple's own Shortcuts app can't read workouts. If the phone is locked or offline when you finish, the numbers or the check mark may not arrive, and you can always tick it yourself.
 
 ## Tips
 
