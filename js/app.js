@@ -788,19 +788,35 @@ function limitSummary(c) {
   return parts.length ? parts.join(' · ') : 'No limit';
 }
 
+const shortMonth = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'long', ...(d.slice(0, 4) === M.todayISO().slice(0, 4) ? {} : { year: 'numeric' }) });
+
+// A refund that arrived in a later month than the purchase. Shown for tracking only: it's never added to this list's
+// total, because it already lowered the month the item was bought in.
+function refundRow({ e, r, cents }) {
+  return `<button class="row refund-row" data-act="edit-exp" data-id="${e.id}"><span class="emoji">↩️</span>
+    <span class="row-main"><b>Refund: ${esc(e.desc || catOf(e.categoryId).name)}</b><small>Already taken off ${shortMonth(e.date)} · to ${esc(nameOf(r.to || e.paidBy))}</small></span>
+    <span class="row-amt">${money(cents)}</span></button>`;
+}
+
 function activityList() {
   const q = ui.search.trim().toLowerCase();
-  const items = expenses().filter(e => M.monthOf(e.date) === ui.month)
-    .filter(e => ui.filter === 'all' || M.lines(e).some(l => l.forWhom === ui.filter))
-    .filter(e => !q || [e.desc, store.get(e.projectId)?.name, ...M.lines(e).map(l => catOf(l.categoryId).name)].some(t => (t || '').toLowerCase().includes(q)))
+  const mine = l => ui.filter === 'all' || l.forWhom === ui.filter;
+  const match = e => !q || [e.desc, store.get(e.projectId)?.name, ...M.lines(e).map(l => catOf(l.categoryId).name)].some(t => (t || '').toLowerCase().includes(q));
+  const items = expenses().filter(e => M.monthOf(e.date) === ui.month && M.lines(e).some(mine) && match(e))
     .sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
-  if (!items.length) return '<p class="empty">Nothing here.</p>';
+  const back = expenses().filter(e => e.refunds?.length && M.monthOf(e.date) !== ui.month && match(e))
+    .flatMap(e => M.lines(e).filter(l => l.refund && mine(l)).map(l => ({ e, r: e.refunds.find(r => r.id === l.refundId), cents: -M.toCents(l.usd) })))
+    .filter(x => M.monthOf(x.r.date) === ui.month);
+  if (!items.length && !back.length) return '<p class="empty">Nothing here.</p>';
   // With a filter on, count only that person's (or the shared) part of split bills.
-  const total = items.flatMap(M.lines).filter(l => ui.filter === 'all' || l.forWhom === ui.filter).reduce((a, l) => a + M.toCents(l.usd), 0);
+  const total = items.flatMap(M.lines).filter(mine).reduce((a, l) => a + M.toCents(l.usd), 0);
   const byDay = new Map();
-  for (const e of items) { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); }
-  return `<p class="hint">${items.length} expense${items.length > 1 ? 's' : ''} · ${money(total)}</p>` +
-    [...byDay].map(([d, list]) => `<div class="day">${dateLabel(d)}</div><div class="list card">${list.map(expenseRow).join('')}</div>`).join('');
+  const put = (d, html) => byDay.set(d, (byDay.get(d) || '') + html);
+  for (const e of items) put(e.date, expenseRow(e));
+  for (const x of back) put(x.r.date, refundRow(x));
+  return `<p class="hint">${items.length} expense${items.length === 1 ? '' : 's'} · ${money(total)}</p>` +
+    (back.length ? `<p class="hint">↩️ ${money(back.reduce((a, x) => a + x.cents, 0))} refunded this month for earlier purchases (not part of the total above)</p>` : '') +
+    [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([d, rows]) => `<div class="day">${dateLabel(d)}</div><div class="list card">${rows}</div>`).join('');
 }
 
 function wireActivity() {
@@ -1059,9 +1075,9 @@ function expenseSheet(existing, preset = {}) {
 // ---------- refunds ----------
 
 function pickRefundSheet() {
-  openSheet(`${sheetHead('What was refunded?')}
+  openSheet(`<div class="pick-top">${sheetHead('What was refunded?')}
+    <input class="search" id="rf-search" type="search" placeholder="Search all purchases" aria-label="Search all purchases"></div>
     <p class="hint">Pick the original purchase. The refund comes off the month you bought it in.</p>
-    <input class="search" id="rf-search" type="search" placeholder="Search all purchases" aria-label="Search all purchases">
     <div id="rf-list"></div>
     <p class="hint">Not here? Add the purchase first, with its original date, then add the refund to it.</p>`);
   const input = document.getElementById('rf-search');
@@ -1075,7 +1091,7 @@ function pickRefundSheet() {
         <span class="row-main"><b>${esc(e.desc || catOf(e.categoryId).name)}</b><small>${new Date(e.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</small></span>
         <span class="row-amt">${money(M.netCents(e))}</span></button>`).join('')}</div>` : '<p class="empty">Nothing found.</p>';
   };
-  input.addEventListener('input', draw);
+  input.addEventListener('input', () => { draw(); input.closest('.panel').scrollTop = 0; });
   draw();
 }
 

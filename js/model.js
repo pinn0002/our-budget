@@ -100,7 +100,7 @@ export function lines(e) {
     for (const r of refundsFor(e, x)) {
       amt += cents2(r.amount);
       const upTo = Math.round((x.cents * amt) / cents2(x.amount));
-      out.push({ ...base, usd: -(upTo - done) / 100, paidBy: r.to || e.paidBy, refund: true });
+      out.push({ ...base, usd: -(upTo - done) / 100, paidBy: r.to || e.paidBy, refund: true, refundId: r.id });
       done = upTo;
     }
   }

@@ -8,7 +8,7 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 - **Face ID unlock.** You enter the passphrase once on each phone and use Face ID after that (needs iOS 18 or newer).
 - **Splitting is built in.** Mark each expense as shared (50/50 or a custom split) or personal. The app keeps a running "who owes whom" total and lets you record payments to settle up.
 - **Split bills.** One receipt with both your things on it? Choose *For → Separate items* and type each person's part, tax included. Anything left is shared 50/50.
-- **Refunds.** Open the purchase and tap *Add a refund*. It lowers the month you bought it in and updates who owes whom.
+- **Refunds.** Open the purchase and tap *Add a refund*. It lowers the month you bought it in and updates who owes whom. If the money came back in a later month, that month's Activity lists it too, for tracking only.
 - **Projects (Budgets tab).** Track what home improvement, plants and so on have cost. A project is yours, your partner's, or joint (split equally), and still counts in your monthly spending.
 - **Daily reminder.** A notification at 9pm, or any time you pick (optional, see below).
 - **Fitness.** A 2027 workout plan with weights and reps, habits, a weekly barbell you both fill, check-ins, progress charts, quarterly goals and a wedding fund. Apple Watch workouts can check themselves off (optional, see below).

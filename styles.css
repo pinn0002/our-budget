@@ -297,3 +297,7 @@ details summary { color: var(--accent); font-weight: 600; padding: 14px 0 4px; c
 .lf-who { margin-top: 12px; }
 #lf-weights summary { font-weight: 600; cursor: pointer; }
 #lf-weights > .secondary { margin-top: 12px; }
+/* Search stays at the top: the panel keeps its height as results change, and the box sticks while scrolling. */
+.panel:has(.pick-top) { height: 92vh; height: 92dvh; max-height: none; padding-top: 0; }
+.pick-top { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 16px 0 8px; }
+.refund-row b, .refund-row .row-amt { color: var(--muted); font-weight: 500; }
