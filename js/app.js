@@ -1098,7 +1098,7 @@ function pickRefundSheet() {
 function refundSheet(exp, existing) {
   if (!exp) return toast('That purchase was deleted.');
   const ms = members();
-  const pieces = M.billPieces(exp).filter(x => existing?.part === x.part || M.refundable(exp, x.part) > 0);
+  const pieces = M.billPieces(exp).filter(x => (existing && (existing.part ?? null) === x.part) || M.refundable(exp, x.part) > 0);
   if (!pieces.length) return toast('This purchase is already fully refunded.');
   const f = existing || { amount: '', date: M.todayISO(), to: exp.paidBy, part: pieces[0].part, note: '' };
   const label = x => (x === 'shared' ? 'Shared items' : `${nameOf(x)}'s items`);
