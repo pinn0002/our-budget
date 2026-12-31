@@ -57,7 +57,8 @@ const nameOf = id => store.get(id)?.name ?? '—';
 const me = () => store.get(cfg.meId);
 const categories = () => store.all('category').filter(c => !c.archived).sort((a, b) => a.order - b.order);
 const catOf = id => store.get(id) || { emoji: '📦', name: 'Uncategorized', limits: {} };
-const expenses = () => store.all('expense');
+// Surprise gifts are left out completely on the other person's phone (lists and totals).
+const expenses = () => store.all('expense').filter(e => !M.hiddenFrom(e, cfg.meId));
 const lines = () => expenses().flatMap(M.lines); // split bills and refunds expanded, for all totals
 const projects = () => store.all('project').sort((a, b) => !!a.done - !!b.done || a.name.localeCompare(b.name));
 const settings = () => store.get('settings') || { rateMode: 'auto', fixedRate: 83 };
@@ -558,7 +559,7 @@ function expenseRow(e) {
     : `${esc(nameOf(e.forWhom))}'s`;
   return `<button class="row" data-act="edit-exp" data-id="${e.id}">
     <span class="emoji">${esc(c.emoji)}</span>
-    <span class="row-main"><b>${esc(e.desc || c.name)}${e.recurringId ? ' <span class="badge">🔁</span>' : ''}${proj ? ` <span class="badge">${esc(proj.emoji)}</span>` : ''}</b>
+    <span class="row-main"><b>${esc(e.desc || c.name)}${e.recurringId ? ' <span class="badge">🔁</span>' : ''}${proj ? ` <span class="badge">${esc(proj.emoji)}</span>` : ''}${e.surprise ? ' <span class="badge">🎁 only you</span>' : ''}</b>
       <small>${who} · paid by ${esc(nameOf(e.paidBy))}</small></span>
     <span class="row-amt">${money(M.netCents(e))}${refunded ? `<small>↩️ ${money(refunded)} back</small>` : ''}${e.currency === 'INR' ? `<small>${moneyIn(e.amount, 'INR')}</small>` : ''}</span>
   </button>`;
@@ -587,6 +588,7 @@ const VIEWS = {
           <div><button class="small primary" data-act="enroll-bio">Turn on</button><button class="small ghost" data-act="dismiss-bio">Not now</button></div></div>` : '';
     return `
       ${bioBanner}
+      ${ui.month === M.monthOf(M.todayISO()) ? life.homeCard() : ''}
       <section class="card hero">
         <small>Spent in ${monthLabel(ui.month).split(' ')[0]}</small>
         <div class="big">${money(s.total)}</div>
@@ -934,6 +936,9 @@ function expenseSheet(existing, preset = {}) {
   };
   const projList = projects().filter(p => !p.done || p.id === f.projectId);
   const refunds = existing?.refunds || [];
+  const other = members().find(m => m.id !== cfg.meId);
+  const canHide = other && f.paidBy === cfg.meId;
+  const hiding = !!f.surprise;
   openSheet(`
     ${sheetHead(existing ? 'Edit expense' : 'Add expense')}
     <form id="f-exp">
@@ -950,7 +955,9 @@ function expenseSheet(existing, preset = {}) {
       ${projList.length ? `<label>Project<select name="projectId"><option value="">No project</option>${projList.map(p =>
         `<option value="${p.id}" ${p.id === f.projectId ? 'selected' : ''}>${esc(p.emoji)} ${esc(p.name)} (${esc(projectOwner(p))})</option>`).join('')}</select></label>` : ''}
       <label>Date<input type="date" name="date" value="${f.date}" required></label>
-      ${payFields(f, { items: true })}
+      ${canHide ? `<label class="check"><input type="checkbox" name="surprise" ${hiding ? 'checked' : ''}> 🎁 Gift: hide from ${esc(other.name)}</label>
+      <p class="hint" id="gift-box">${esc(other.name)} never sees this expense or its amount. It counts as your own spending.</p>` : ''}
+      <div id="pay-box">${payFields(f, { items: true })}</div>
       ${existing ? `<div class="field"><span class="lbl">Refunds</span><div class="list card inset">
         ${refunds.map(r => `<button type="button" class="row" data-act="edit-refund" data-id="${existing.id}" data-r="${r.id}"><span class="emoji">↩️</span>
           <span class="row-main"><b>${moneyIn(r.amount, existing.currency)} back</b><small>${dateLabel(r.date)} · to ${esc(nameOf(r.to))}${r.note ? ' · ' + esc(r.note) : ''}</small></span><span class="chev">›</span></button>`).join('')}
@@ -984,6 +991,13 @@ function expenseSheet(existing, preset = {}) {
     if (p.owner === 'joint') form.querySelector('input[name=splitMode][value=equal]').checked = true;
   });
   wirePayFields(form, () => getUSD().usd || 0);
+  const giftUI = () => {
+    const on = !!form.surprise?.checked;
+    if (canHide) form.querySelector('#gift-box').hidden = !on;
+    form.querySelector('#pay-box').hidden = on; // a gift is always paid by you, for your own budget
+  };
+  form.surprise?.addEventListener('change', giftUI);
+  giftUI();
   if (!existing) setTimeout(() => form.amount.focus(), 250);
 
   if (!existing) {
@@ -1024,8 +1038,11 @@ function expenseSheet(existing, preset = {}) {
     const { parts: _old, ...base } = existing ? store.get(existing.id) || existing : { id: newId('exp'), type: 'expense' };
     const rec = {
       ...base, amount, currency: fd.currency, rate, usd, desc: fd.desc.trim(), categoryId: fd.categoryId, date: fd.date,
-      ...readPay(fd),
+      ...(fd.surprise ? { paidBy: cfg.meId, forWhom: cfg.meId, split: null } : readPay(fd)),
     };
+    if (fd.surprise) {
+      rec.surprise = { by: cfg.meId, until: '9999-12-31' }; // the date only matters to a phone still on the previous version
+    } else delete rec.surprise;
     if (fd.projectId !== undefined) { if (fd.projectId) rec.projectId = fd.projectId; else delete rec.projectId; }
     if (rec.refunds?.length) {
       if (fd.currency !== base.currency) throw new Error('This has a refund, so its currency can\'t change. Delete the refund first.');

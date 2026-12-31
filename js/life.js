@@ -14,7 +14,7 @@ import * as W from './watch.js';
 
 export function createLife(ctx) {
   const { esc, money, seg, sheetHead, openSheet, closeSheet, bindForm, toast, parseNum, newId, hid, members, nameOf, render, dateLabel, randomHex } = ctx;
-  const S = { sub: 'today', date: null, who: null, ex: 'bench' }; // date null = today, so it rolls over at midnight
+  const S = { sub: 'today', date: null, who: null, ex: 'bench', open: false }; // date null = today, so it rolls over at midnight
   const today = () => M.todayISO();
   const date = () => S.date || today();
   const who = () => (store.get(S.who) ? S.who : ctx.meId());
@@ -98,7 +98,8 @@ export function createLife(ctx) {
         ${watch.length ? `<section><h3>From Apple Watch</h3><div class="list card">${watch.map(r => `<div class="row"><span class="emoji">⌚</span>
           <span class="row-main"><b>${esc(r.kind || 'Workout')}</b><small>${new Date(r.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${r.minutes ? ` · ${r.minutes} min` : ''}${r.kcal ? ` · ${r.kcal} cal` : ''}</small></span>
           <button class="x" data-act="lf-del-watch" data-id="${r.id}" aria-label="Delete this Watch workout">✕</button></div>`).join('')}</div></section>` : ''}
-        ${pl ? `<section class="card"><h3>Weights and reps</h3><p class="hint">${n} sets of each${n === 2 ? ', kept easy' : ''}. Alternate two exercises and rest about 60 seconds.</p>
+        ${pl ? `<details class="card" id="lf-weights" ${S.open ? 'open' : ''}><summary>Weights and reps (optional)</summary>
+          ${!off && pl[1].split(' ').some(x => P.lastLift(mine, x, s) && !P.logged({ x: log }, x)) ? '<button class="secondary" data-act="lf-same">Same as last time</button>' : ''}<p class="hint">${n} sets of each${n === 2 ? ', kept easy' : ''}. Alternate two exercises and rest about 60 seconds.</p>
           ${pl[1].split(' ').map(x => {
             const e = P.E[x], l = P.lastLift(mine, x, s), c = log[x] || {}, u = e.sec ? 'sec' : 'reps', dis = off ? 'disabled' : '';
             const tip = l ? `Last: ${l.w != null && !e.sec ? `${l.w} lb × ` : ''}${l.r.filter(v => v != null).join(', ')}${e.sec ? ' sec' : ''}` : e.sec ? 'First time: hold with good form' : 'First time: pick a weight you can control';
@@ -107,7 +108,7 @@ export function createLife(ctx) {
               <div class="lf-sets">${e.sec ? '' : `<label>Weight, lb<input data-k="w" inputmode="decimal" autocomplete="off" value="${c.w ?? ''}" placeholder="${l?.w ?? ''}" ${dis}></label>`}
               ${Array.from({ length: n }, (_, i) => `<label>Set ${i + 1}<input data-k="${i}" inputmode="numeric" autocomplete="off" value="${c.r?.[i] ?? ''}" placeholder="${u}" ${dis}></label>`).join('')}</div></div>`;
           }).join('')}
-          <p class="hint">When every set hits the top number, move up a weight next time. Stop if you feel sharp or joint pain.</p></section>` : ''}
+          <p class="hint">When every set hits the top number, move up a weight next time. Stop if you feel sharp or joint pain.</p></details>` : ''}
         ${watchSection()}`;
     },
 
@@ -181,6 +182,16 @@ export function createLife(ctx) {
       <div class="chart"><svg viewBox="0 0 ${Wd} 130" role="img" aria-label="Latest ${last[1]}${unit}"><line class="grid" x1="0" x2="${Wd}" y1="112" y2="112"/>
       <polyline class="line" points="${pts.map(p => `${x(p).toFixed(1)},${y(p).toFixed(1)}`).join(' ')}"/>${pts.map((p, i) => `<circle class="dot" r="${i === pts.length - 1 ? 5 : 2.5}" cx="${x(p).toFixed(1)}" cy="${y(p).toFixed(1)}"/>`).join('')}
       <text class="tick" x="0" y="127">${pts.length > 1 ? short(pts[0][0]) : ''}</text><text class="tick" x="${Wd}" y="127" text-anchor="end">${short(last[0])}</text></svg></div>`;
+  }
+
+  // One tap from the Home screen is all a day needs.
+  function homeCard() {
+    if (!plan()) return '';
+    const t = today(), id = ctx.meId(), list = P.due(t, own(id)), is = doneFn(id);
+    if (!list.length) return '';
+    const w = weekOf(id, P.monday(t));
+    return `<div class="list card">${list.map(h => `<button class="row lf-row ${is(t, h) ? 'on' : ''}" data-act="lf-quick" data-h="${h}" aria-pressed="${is(t, h)}">${TICK}
+      <span class="row-main"><b>${esc(h === 'gym' ? `Workout: ${P.planFor(t)[0]}` : P.H[h].n)}</b><small>${is(t, h) ? `Done. ${w.done} of ${w.total} this week` : 'Tap when done'}</small></span></button>`).join('')}</div>`;
   }
 
   // ---------- plan and goals ----------
@@ -356,6 +367,20 @@ export function createLife(ctx) {
     'lf-now': go(() => { S.date = null; }),
     'lf-who': go(d => { S.who = d.id; }),
     'lf-tick': d => { const s = date(), id = who(); return setTick(s, id, d.h, !doneFn(id)(s, d.h)); },
+    // From the Home screen: always today, always you.
+    'lf-quick': d => setTick(today(), ctx.meId(), d.h, !doneFn(ctx.meId())(today(), d.h)),
+    // Copies last session's numbers into the exercises you haven't filled in yet.
+    'lf-same': () => {
+      const s = date(), id = who(), n = P.setCount(s);
+      return change(`lift:${s}:${id}`, { type: 'lifeLift', date: s, memberId: id }, rec => {
+        const x = { ...rec.x };
+        for (const ex of P.planFor(s)[1].split(' ')) {
+          const l = P.lastLift(lifts(id), ex, s);
+          if (l && !P.logged({ x }, ex)) x[ex] = { w: l.w, r: Array.from({ length: n }, (_, i) => l.r[i] ?? l.r.filter(v => v != null).at(-1)) };
+        }
+        return { ...rec, x };
+      });
+    },
     'lf-energy': d => { const w = P.monday(date()), id = who(); return change(`check:${w}:${id}`, { type: 'lifeCheck', week: w, memberId: id }, r => ({ ...r, energy: Number(d.v) })); },
     'lf-plan': planSheet,
     'lf-goals': goalsSheet,
@@ -374,6 +399,7 @@ export function createLife(ctx) {
   // Numbers save by themselves when you leave a box, or shortly after you stop typing.
   function wire(root) {
     let soon;
+    root.querySelector('#lf-weights')?.addEventListener('toggle', e => { S.open = e.target.open; });
     const s = date(), id = who(), mon = P.monday(s); // fixed now, so a late save can't land on another day
     root.addEventListener('input', e => {
       const el = e.target;
@@ -413,7 +439,7 @@ export function createLife(ctx) {
 
   const SUBS = [['today', 'Today'], ['checkin', 'Check-in'], ['progress', 'Progress'], ['fund', 'Wedding']];
   return {
-    actions, wire, importWatch, depositSheet,
+    actions, wire, importWatch, depositSheet, homeCard,
     view: () => `<div class="chips lf-subs">${SUBS.map(([v, l]) => `<button data-act="lf-sub" data-v="${v}" class="${S.sub === v ? 'on' : ''}">${l}</button>`).join('')}</div>${plan() ? '' : setupCard()}${VIEWS[S.sub]()}`,
     reset() { Object.assign(S, { sub: 'today', date: null, who: null }); },
   };

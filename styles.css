@@ -295,3 +295,5 @@ details summary { color: var(--accent); font-weight: 600; padding: 14px 0 4px; c
 .btn-l { margin: 0; width: auto; cursor: pointer; }
 .card > h3:first-child { margin: 0 0 6px; }
 .lf-who { margin-top: 12px; }
+#lf-weights summary { font-weight: 600; cursor: pointer; }
+#lf-weights > .secondary { margin-top: 12px; }

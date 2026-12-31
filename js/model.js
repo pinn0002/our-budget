@@ -125,6 +125,9 @@ export function projectSummary(expLines, projectId, month, memberIds) {
   return s;
 }
 
+// A gift is only ever shown to the person who bought it.
+export const hiddenFrom = (e, memberId) => !!e.surprise && e.surprise.by !== memberId;
+
 // Net position per member, in cents. Positive = others owe them.
 export function balances(expenses, settlements, memberIds) {
   const net = Object.fromEntries(memberIds.map(id => [id, 0]));

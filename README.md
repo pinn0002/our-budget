@@ -12,6 +12,7 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 - **Projects (Budgets tab).** Track what home improvement, plants and so on have cost. A project is yours, your partner's, or joint (split equally), and still counts in your monthly spending.
 - **Daily reminder.** A notification at 9pm, or any time you pick (optional, see below).
 - **Fitness.** A 2027 workout plan with weights and reps, habits, a weekly barbell you both fill, check-ins, progress charts, quarterly goals and a wedding fund. Apple Watch workouts can check themselves off (optional, see below).
+- **Gifts.** Tick *Gift: hide from…* on an expense and your partner's app never shows it, not even in the totals.
 - **USD and INR.** Enter expenses in either currency. Budgets and totals show in USD, using the daily rate or a fixed rate you set.
 - **Monthly limits.** Set shared limits per category, plus personal limits for each of you.
 - **Recurring expenses.** Rent and subscriptions are added automatically each month. You can edit any month's amount.
