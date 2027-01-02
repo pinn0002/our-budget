@@ -1,9 +1,9 @@
 // Offline support. Network-first for the app's own files, falling back to cache.
 // Never touches Supabase or exchange-rate requests.
-const CACHE = 'our-budget-v9';
+const CACHE = 'our-budget-v10';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/ocr.js', 'js/reminders.js', 'js/life.js', 'js/plan.js', 'js/watch.js', 'js/store.js', 'js/sync.js',
+  'js/app.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/csv.js', 'js/ocr.js', 'js/reminders.js', 'js/life.js', 'js/plan.js', 'js/watch.js', 'js/store.js', 'js/sync.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

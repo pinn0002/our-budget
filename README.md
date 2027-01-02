@@ -16,6 +16,7 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 - **USD and INR.** Enter expenses in either currency. Budgets and totals show in USD, using the daily rate or a fixed rate you set.
 - **Monthly limits.** Set shared limits per category, plus personal limits for each of you.
 - **Recurring expenses.** Rent and subscriptions are added automatically each month. You can edit any month's amount.
+- **Import from a CSV (Settings → Import expenses).** Bring in a spreadsheet or a bank download. You check every line first, anything already imported is skipped, and you can undo your last import.
 - **Income & savings (Money tab).**
   - **Paychecks:** each one has the full pay stub breakdown (gross, 401k, taxes, health insurance, other deductions, take-home, employer match). Regular paychecks are added automatically, monthly or every 2 weeks, and any single one can be edited.
   - **Extra income:** added separately for each of you.
@@ -122,6 +123,15 @@ This checks off the workout. Bringing in minutes and calories too needs the free
 - **Recurring bill was different this month:** open that month's expense (it has a 🔁) and change the amount. Future months still use the usual amount.
 - **Balances are all-time.** Settle-up totals carry across months until you record a payment.
 - **The app locks itself** after 3 minutes in the background.
+
+## Importing a CSV
+
+**Settings → Import expenses → Import from a CSV file.** The file is read on your phone and never uploaded. **Don't put your CSV files in this GitHub repo**, because it's public.
+
+- **Needed columns:** Description (or Expense), Amount, and Date or Month. A row with only a month is dated the 1st.
+- **Optional columns:** Category, For (`Both` or a name), Paid by, Card, Currency (`USD` or `INR`).
+- **Returns:** use a negative amount. To tie a return to its purchase instead, open the purchase and tap *Add a refund*.
+- **Card payments** in bank downloads start unticked, because the purchases already count.
 
 ## Running it on your Mac (for testing)
 

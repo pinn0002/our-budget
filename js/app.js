@@ -5,6 +5,7 @@ import { clearRows, putRows } from './db.js';
 import { testConnection, pullRows, normalizeUrl } from './sync.js';
 import * as R from './reminders.js';
 import { createLife } from './life.js';
+import * as CSV from './csv.js';
 
 // ---------- config & helpers ----------
 
@@ -544,7 +545,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 
 function bar(spent, limit) {
   if (!limit) return '';
-  const pct = Math.min(100, (spent / limit) * 100);
+  const pct = Math.max(0, Math.min(100, (spent / limit) * 100)); // returns can make a category negative
   const cls = spent > limit ? 'over' : pct >= 80 ? 'warn' : '';
   return `<div class="bar ${cls}"><i style="width:${pct.toFixed(1)}%"></i></div>`;
 }
@@ -615,7 +616,7 @@ const VIEWS = {
       ${alerts.length ? `<section><h3>Budget alerts</h3>${alerts.join('')}</section>` : ''}
       ${top.length ? `<section class="card"><h3>Top categories</h3>${top.map(([cid, v]) => `
         <div class="cat-line"><span>${esc(catOf(cid).emoji)} ${esc(catOf(cid).name)}</span><span>${money(v.total)}</span></div>
-        <div class="bar thin"><i style="width:${((v.total / top[0][1].total) * 100).toFixed(1)}%"></i></div>`).join('')}</section>` : ''}
+        <div class="bar thin"><i style="width:${Math.max(0, (v.total / top[0][1].total) * 100).toFixed(1)}%"></i></div>`).join('')}</section>` : ''}
       <section><h3>Recent</h3>
         ${recent.length ? `<div class="list card">${recent.map(expenseRow).join('')}</div>` : '<p class="empty">No expenses this month yet. Tap ＋ to add one.</p>'}
       </section>`;
@@ -735,6 +736,11 @@ const VIEWS = {
         ${C.biometricSupported() ? `<button class="row" data-act="${cfg.bio ? 'disable-bio' : 'enroll-bio'}"><span class="emoji">🪪</span>
           <span class="row-main"><b>Face ID unlock</b><small>${cfg.bio ? 'On' : 'Off'}</small></span><span class="chev">${cfg.bio ? 'Turn off' : 'Turn on'}</span></button>` : ''}
         <button class="row" data-act="lock"><span class="emoji">🔒</span><span class="row-main"><b>Lock now</b><small>Locks automatically after 3 minutes in the background</small></span></button>
+      </div></section>
+
+      <section><h3>Import expenses</h3><div class="list card">
+        <label class="row"><span class="emoji">📄</span><span class="row-main"><b>Import from a CSV file</b><small>A spreadsheet or bank download. You check every line before it's added.</small></span><input type="file" id="csv-file" accept=".csv,.txt,text/csv,text/plain" hidden></label>
+        ${lastImport().length ? `<button class="row danger-t" data-act="undo-import"><span class="emoji">↩️</span><span class="row-main"><b>Undo my last import</b><small>${lastImport().length} expense${lastImport().length === 1 ? '' : 's'}, added ${dateLabel(M.todayISO(new Date(lastImport()[0].imported.at)))}</small></span></button>` : ''}
       </div></section>
 
       <section><h3>Backup</h3><div class="list card">
@@ -955,6 +961,7 @@ function expenseSheet(existing, preset = {}) {
   const other = members().find(m => m.id !== cfg.meId);
   const canHide = other && f.paidBy === cfg.meId;
   const hiding = !!f.surprise;
+  const isReturn = existing?.amount < 0; // a return imported on its own, without its purchase
   openSheet(`
     ${sheetHead(existing ? 'Edit expense' : 'Add expense')}
     <form id="f-exp">
@@ -966,6 +973,7 @@ function expenseSheet(existing, preset = {}) {
         ${seg('currency', [['USD', '$ USD'], ['INR', '₹ INR']], f.currency)}
       </div>
       <p class="hint" id="conv"></p>
+      ${isReturn ? '<p class="hint">This is money back, so the amount is negative.</p>' : ''}
       <label>Description<input name="desc" value="${esc(f.desc)}" placeholder="e.g. Dinner with friends (our share)"></label>
       <label>Category${categorySelect(f.categoryId)}</label>
       ${projList.length ? `<label>Project<select name="projectId"><option value="">No project</option>${projList.map(p =>
@@ -973,8 +981,9 @@ function expenseSheet(existing, preset = {}) {
       <label>Date<input type="date" name="date" value="${f.date}" required></label>
       ${canHide ? `<label class="check"><input type="checkbox" name="surprise" ${hiding ? 'checked' : ''}> 🎁 Gift: hide from ${esc(other.name)}</label>
       <p class="hint" id="gift-box">${esc(other.name)} never sees this expense or its amount. It counts as your own spending.</p>` : ''}
-      <div id="pay-box">${payFields(f, { items: true })}</div>
-      ${existing ? `<div class="field"><span class="lbl">Refunds</span><div class="list card inset">
+      <div id="pay-box">${payFields(f, { items: !isReturn })}</div>
+      ${existing?.card ? `<p class="hint">Paid with ${esc(existing.card)}</p>` : ''}
+      ${existing && !isReturn ? `<div class="field"><span class="lbl">Refunds</span><div class="list card inset">
         ${refunds.map(r => `<button type="button" class="row" data-act="edit-refund" data-id="${existing.id}" data-r="${r.id}"><span class="emoji">↩️</span>
           <span class="row-main"><b>${moneyIn(r.amount, existing.currency)} back</b><small>${dateLabel(r.date)} · to ${esc(nameOf(r.to))}${r.note ? ' · ' + esc(r.note) : ''}</small></span><span class="chev">›</span></button>`).join('')}
         <button type="button" class="row add" data-act="add-refund" data-id="${existing.id}">＋ Add a refund</button></div></div>` : ''}
@@ -986,7 +995,7 @@ function expenseSheet(existing, preset = {}) {
   const form = document.getElementById('f-exp');
   const getUSD = () => {
     const amt = parseNum(form.amount.value);
-    if (!(amt > 0)) return 0;
+    if (!(isReturn ? amt < 0 : amt > 0)) return 0;
     const cur = form.currency.value;
     const rate = existing && existing.currency === cur && existing.amount === amt ? existing.rate : currentRate().rate;
     return { usd: M.toUSD(amt, cur, rate), rate };
@@ -1048,7 +1057,7 @@ function expenseSheet(existing, preset = {}) {
 
   bindForm('f-exp', async fd => {
     const amount = parseNum(fd.amount);
-    if (!(amount > 0)) throw new Error('Enter an amount.');
+    if (!(isReturn ? amount < 0 : amount > 0)) throw new Error(isReturn ? 'This is a return, so keep the minus sign.' : 'Enter an amount.');
     const { usd, rate } = getUSD();
     // Start from the latest copy, in case the other phone changed it while this form was open.
     const { parts: _old, ...base } = existing ? store.get(existing.id) || existing : { id: newId('exp'), type: 'expense' };
@@ -1358,6 +1367,164 @@ async function importBackup(file) {
   toast(`Imported ${n} change${n === 1 ? '' : 's'}`);
 }
 
+// ---------- import expenses from a CSV ----------
+
+// The last batch this person imported, and only theirs, so undoing never touches the partner's import.
+function lastImport() {
+  const mine = store.all('expense').filter(e => e.imported?.by === cfg.meId);
+  const at = Math.max(...mine.map(e => e.imported.at));
+  return mine.filter(e => e.imported.at === at);
+}
+
+async function undoImport() {
+  const list = lastImport();
+  if (!list.length || !confirm(`Delete the ${list.length} expense${list.length === 1 ? '' : 's'} from your last import, on both phones? Any edits made to them are lost too.`)) return;
+  await store.save(list.map(e => ({ id: e.id, type: 'expense', deleted: true })));
+  toast('Import undone');
+}
+
+async function importCSV(file) {
+  if (file.size > 2e6) throw new Error('That file is too big to be a list of expenses.');
+  const { rows: raw, problems, flipped } = CSV.readExpenses(await file.text());
+  if (!raw.length) throw new Error(problems.length ? `No line could be read. Line ${problems[0].line}: ${problems[0].why}.` : 'That file has no expenses in it.');
+  const ms = members();
+  const cats = categories();
+  const fallback = cats.find(c => c.name === 'Other') || cats[cats.length - 1];
+  const { rate } = currentRate();
+  const keys = CSV.rowKeys(raw);
+  const rows = await Promise.all(raw.map(async (r, i) => {
+    const want = r.category.toLowerCase();
+    const cat = cats.find(c => c.name.toLowerCase() === want);
+    return { ...r, id: await hid('csv:' + keys[i]), usd: M.toUSD(r.amount, r.currency, rate), categoryId: (cat || fallback).id, noCat: !cat, hide: false };
+  }));
+  // Already imported, or looks like something typed in by hand: starts unticked.
+  const ids = new Set(rows.map(r => r.id));
+  const copies = CSV.findLikelyCopies(rows, expenses().filter(e => !ids.has(e.id)));
+  rows.forEach((r, i) => {
+    r.done = !!store.get(r.id);
+    r.copy = r.done ? null : copies[i];
+    r.on = !r.done && !r.copy && !r.skip;
+  });
+
+  // Names in the file → people in the app. Anything that doesn't match gets asked once.
+  const people = Object.assign(Object.create(null), { '': null });
+  for (const r of rows) for (const n of [r.paidBy, r.forWhom]) if (n && !(n in people)) people[n] = CSV.matchPerson(n, ms);
+  const unknown = Object.keys(people).filter(n => n && !people[n]);
+  const payers = new Set(rows.map(r => r.paidBy));
+  const defaults = { paidBy: cfg.meId, forWhom: 'shared' };
+  const fill = () => rows.forEach(r => {
+    const p = people[r.paidBy];
+    r.payer = p && p !== 'shared' ? p : defaults.paidBy;
+    if (!r.picked) r.who = people[r.forWhom] || defaults.forWhom;
+  });
+  fill();
+
+  const options = (list, val) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const whoOptions = [['shared', 'Both'], ...ms.map(m => [m.id, m.name])];
+  const partner = ms.find(m => m.id !== cfg.meId);
+  const canHide = r => partner && r.payer === cfg.meId && r.who === cfg.meId && r.amount > 0;
+  const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  const noCat = rows.filter(r => r.noCat).length;
+  const noDay = rows.filter(r => !r.exactDate).length;
+  const copied = rows.filter(r => r.copy).length;
+  const done = rows.filter(r => r.done).length;
+
+  const rowHtml = (r, i) => `<div class="csv-row" data-i="${i}">
+    <label class="csv-top"><input type="checkbox" data-k="on" ${r.on ? 'checked' : ''} ${r.done ? 'disabled' : ''}>
+      <span class="row-main"><b>${esc(r.desc || 'No description')}</b><small>${r.exactDate ? dateLabel(r.date) : monthLabel(r.date.slice(0, 7))} · paid by <span data-payer>${esc(nameOf(r.payer))}</span>${r.card ? ' · ' + esc(r.card) : ''}</small>
+        ${r.done ? '<small class="csv-note">Already imported</small>' : r.copy ? `<small class="csv-note">Maybe already added: ${esc(r.copy.desc || catOf(r.copy.categoryId).name)}, ${dateLabel(r.copy.date)}</small>` : r.skip ? `<small class="csv-note">${esc(r.skip)}</small>` : ''}</span>
+      <span class="row-amt">${moneyIn(r.amount, r.currency)}</span></label>
+    ${r.done ? '' : `<div class="csv-picks">
+      <select data-k="who" aria-label="Who ${esc(r.desc)} is for">${options(whoOptions, r.who)}</select>
+      <select data-k="categoryId" aria-label="Category for ${esc(r.desc)}">${options(cats.map(c => [c.id, `${c.emoji} ${c.name}`]), r.categoryId)}</select></div>
+      ${partner ? `<label class="check csv-hide" ${canHide(r) ? '' : 'hidden'}><input type="checkbox" data-k="hide"> 🎁 Hide from ${esc(partner.name)}</label>` : ''}`}
+  </div>`;
+
+  const notes = [
+    flipped && 'This file writes purchases as negative numbers, so the signs were switched.',
+    done && `${count(done, 'expense was', 'expenses were')} imported before, so ${done === 1 ? "it's" : "they're"} skipped.`,
+    copied && `${count(copied, 'expense')} may already be in the app. Tick ${copied === 1 ? 'it' : 'them'} only if ${copied === 1 ? "it's" : "they're"} different.`,
+    noDay && `${count(noDay, 'expense has', 'expenses have')} only a month, so ${noDay === 1 ? "it's" : "they're"} dated the 1st.`,
+    noCat && `${count(noCat, "expense's category isn't", "expenses' categories aren't")} in this app, so ${noCat === 1 ? "it's" : "they're"} set to ${fallback.name}.`,
+  ].filter(Boolean);
+
+  openSheet(`${sheetHead('Check before importing')}
+    <form id="f-csv">
+      <div class="card inset csv-sum" id="csv-sum"></div>
+      ${notes.map(n => `<p class="hint">${esc(n)}</p>`).join('')}
+      ${problems.length ? `<details open><summary>${count(problems.length, 'line')} can't be imported</summary>${problems.map(p => `<p class="hint">Line ${p.line}, ${esc(p.desc)}: ${esc(p.why)}.</p>`).join('')}</details>` : ''}
+      ${unknown.map(n => `<label>Who is “${esc(n)}”?<select data-person="${esc(n)}"><option value="">Choose…</option>${options(payers.has(n) ? whoOptions.slice(1) : whoOptions, '')}</select></label>`).join('')}
+      ${payers.has('') ? `<label>Paid by<select data-default="paidBy">${options(whoOptions.slice(1), defaults.paidBy)}</select></label>` : ''}
+      ${rows.some(r => !r.forWhom) ? `<label>For, unless you change it below<select data-default="forWhom">${options(whoOptions, defaults.forWhom)}</select></label>` : ''}
+      <div class="csv-list">${rows.map(rowHtml).join('')}</div>
+      <div class="csv-foot"><p class="err"></p><button class="primary" id="csv-go"></button></div>
+    </form>`);
+
+  const form = document.getElementById('f-csv');
+  const record = (r, at) => ({
+    id: r.id, type: 'expense', date: r.date, desc: r.desc, amount: r.amount, currency: r.currency, rate, usd: r.usd,
+    categoryId: r.categoryId, paidBy: r.payer, forWhom: r.who, split: null, ...(r.card ? { card: r.card } : {}),
+    ...(r.hide && canHide(r) ? { surprise: { by: cfg.meId, until: '9999-12-31' } } : {}),
+    imported: { by: cfg.meId, at },
+  });
+  const owesText = list => {
+    const o = M.whoOwes(M.balances(list, store.all('settlement'), memberIds()));
+    return o ? `${nameOf(o.from)} owes ${nameOf(o.to)} ${money(o.cents)}` : 'All square';
+  };
+  const summary = () => {
+    const on = rows.filter(r => r.on);
+    const byMonth = {};
+    for (const r of on) byMonth[r.date.slice(0, 7)] = (byMonth[r.date.slice(0, 7)] || 0) + M.toCents(r.usd);
+    document.getElementById('csv-sum').innerHTML = `
+      ${Object.keys(byMonth).sort().map(m => `<div class="kv"><span>${monthLabel(m)}</span><span>${signed(byMonth[m])}</span></div>`).join('')}
+      <div class="kv total"><span>Adding ${count(on.length, 'expense')}</span><span>${signed(on.reduce((a, r) => a + M.toCents(r.usd), 0))}</span></div>
+      <div class="kv"><span>Settle up now</span><span>${esc(owesText(lines()))}</span></div>
+      <div class="kv"><span>After importing</span><span>${esc(owesText([...lines(), ...on.map(r => record(r, 0))]))}</span></div>`;
+    const b = document.getElementById('csv-go');
+    b.textContent = `Import ${count(on.length, 'expense')}`;
+    b.disabled = !on.length;
+  };
+  const refreshRow = el => {
+    const r = rows[el.dataset.i];
+    el.querySelector('[data-payer]').textContent = nameOf(r.payer);
+    const who = el.querySelector('[data-k=who]');
+    if (who) who.value = r.who;
+    const hide = el.querySelector('.csv-hide');
+    if (hide) hide.hidden = !canHide(r);
+  };
+  form.addEventListener('change', e => {
+    const t = e.target;
+    form.querySelector('.err').textContent = '';
+    if (t.dataset.person !== undefined || t.dataset.default) {
+      if (t.dataset.default) defaults[t.dataset.default] = t.value; else people[t.dataset.person] = t.value || null;
+      fill();
+      form.querySelectorAll('.csv-row').forEach(refreshRow);
+    } else if (t.dataset.k) {
+      const el = t.closest('.csv-row'), r = rows[el.dataset.i];
+      r[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.value;
+      if (t.dataset.k === 'who') { r.picked = true; refreshRow(el); }
+    }
+    summary();
+  });
+  summary();
+  bindForm('f-csv', async () => {
+    const ask = unknown.find(n => !people[n]);
+    if (ask) throw new Error(`Choose who “${ask}” is first, near the top.`);
+    const on = rows.filter(r => r.on && !store.get(r.id));
+    if (!on.length) throw new Error('Nothing is ticked.');
+    const at = Date.now();
+    await store.save(on.map(r => record(r, at)));
+    ui.month = on.map(r => r.date.slice(0, 7)).sort().pop();
+    ui.tab = 'activity';
+    ui.filter = 'all';
+    ui.search = '';
+    closeSheet();
+    renderMain();
+    window.scrollTo(0, 0);
+    toast(`${count(on.length, 'expense')} imported`);
+  }, 'Importing…');
+}
+
 async function resetDevice() {
   const msg = cfg?.sync
     ? 'Remove all budget data from THIS phone? Your synced data stays in Supabase, and you can join again with the invite code and passphrase.'
@@ -1422,6 +1589,7 @@ const ACTIONS = {
   'sync-now': () => store.sync().then(() => toast('Synced'), e => toast(e.message)),
   lock: lockNow,
   export: exportBackup,
+  'undo-import': undoImport,
   'enroll-bio': async () => {
     try {
       cfg.bio = await C.enrollBiometric(rawBits, me().name);
@@ -1496,6 +1664,10 @@ document.addEventListener('submit', async e => {
 document.addEventListener('change', e => {
   if (e.target.id === 'import-file' && e.target.files[0]) {
     importBackup(e.target.files[0]);
+    e.target.value = '';
+  }
+  if (e.target.id === 'csv-file' && e.target.files[0]) {
+    importCSV(e.target.files[0]).catch(ex => toast(ex.message, 5000));
     e.target.value = '';
   }
 });

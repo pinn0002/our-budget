@@ -301,3 +301,18 @@ details summary { color: var(--accent); font-weight: 600; padding: 14px 0 4px; c
 .panel:has(.pick-top) { height: 92vh; height: 92dvh; max-height: none; padding-top: 0; }
 .pick-top { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 16px 0 8px; }
 .refund-row b, .refund-row .row-amt { color: var(--muted); font-weight: 500; }
+
+/* ---------- CSV import ---------- */
+.csv-sum .kv span:last-child { text-align: right; }
+.csv-row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.csv-top { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: var(--text); font-size: 16px; }
+.csv-top input { width: 20px; height: 20px; flex: none; margin: 1px 0 0; accent-color: var(--accent); }
+.csv-top small { display: block; }
+.csv-note { color: var(--warn); font-weight: 600; }
+.csv-picks { display: flex; gap: 8px; margin: 4px 0 0 30px; }
+.csv-picks select { flex: 1 1 0; min-width: 0; padding: 8px; }
+.csv-hide { margin: 8px 0 0 30px; }
+.csv-hide[hidden] { display: none; }
+.csv-foot { position: sticky; bottom: calc(-1 * (env(safe-area-inset-bottom) + 24px)); background: var(--bg); padding: 4px 0 calc(env(safe-area-inset-bottom) + 16px); }
+.csv-foot .err { margin: 2px 0; }
+.csv-foot .primary { margin-top: 0; }
