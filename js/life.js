@@ -1,4 +1,4 @@
-// The Fitness tab: daily workouts and habits, the weekly barbell, check-ins, progress and the wedding fund.
+// The Fitness tab: daily workouts and habits, the weekly barbell, check-ins and progress.
 // Carried over from Life OS. Every record is encrypted and synced like an expense.
 //
 // Records (one per person and day/week, so two phones rarely touch the same one):
@@ -82,7 +82,6 @@ export function createLife(ctx) {
       const sunday = P.dow(s) === 0;
       const rows = list.map(row);
       if (sunday) rows.push('<button class="row" data-act="lf-sub" data-v="checkin"><span class="row-main"><b>Weekly check-in</b><small>Energy, weight and waist. About a minute.</small></span><span class="chev">›</span></button>');
-      if (sunday && +s.slice(8) < 8) rows.push('<button class="row" data-act="lf-sub" data-v="fund"><span class="row-main"><b>Update the wedding fund</b><small>First Sunday of the month. Log it even if it’s zero.</small></span><span class="chev">›</span></button>');
       const rest = Object.keys(w.g).filter(h => !list.includes(h));
       const watch = store.all('lifeWatch').filter(r => r.memberId === id && r.date === s).sort((a, b) => a.at.localeCompare(b.at));
       const n = P.setCount(s), log = find('lifeLift', id, 'date', s)?.x || {}, mine = lifts(id);
@@ -153,21 +152,6 @@ export function createLife(ctx) {
           <details><summary>Rest of the year</summary>${G.map((x, i) => (i === q ? '' : `<h3>${esc(x[0])}</h3>${dl(i)}`)).join('')}</details></section>` : ''}
         ${plan() ? '<button class="ghost" data-act="lf-plan">Who does which habits</button>' : ''}`;
     },
-
-    fund() {
-      const f = fund(), dep = deposits(), tot = fundTotal(), goal = M.toCents(f.goal || 0), left = Math.max(0, goal - tot), t = today();
-      let line = 'Set a goal to see what to save each month.';
-      if (goal && !left) line = `Goal of ${money(goal)} reached`;
-      else if (goal) line = `${money(left)} to go of ${money(goal)}. ` + (f.date > t
-        ? `Save about ${money(P.monthlyToGoal(left, t, f.date))} a month until ${fmt(f.date, { month: 'short', day: 'numeric', year: 'numeric' })}.`
-        : f.date ? 'The target date has passed, so pick a new one.' : 'Add a target date for a monthly amount.');
-      return `<section class="card hero"><small>Wedding fund</small><div class="big">${money(tot)}</div>
-          ${goal ? `<div class="bar"><i style="width:${Math.min(100, (tot / goal) * 100).toFixed(1)}%"></i></div>` : ''}<p class="hint">${line}</p>
-          <button class="primary" data-act="fund-add">＋ Add money</button><button class="ghost" data-act="fund-goal">${goal ? 'Change goal' : 'Set a goal'}</button></section>
-        <p class="hint">Money added here also shows in the Money tab as moved to savings, so don’t enter the same transfer there.</p>
-        <section><h3>History</h3>${dep.length ? `<div class="list card">${dep.map(k => `<button class="row" data-act="edit-contrib" data-id="${k.id}"><span class="emoji">💍</span>
-          <span class="row-main"><b>${money(M.usdCents(k.amount, k.currency, k.rate))}</b><small>${esc(k.memberId === 'joint' ? 'Joint' : nameOf(k.memberId))} · ${dateLabel(k.date)}${k.note ? ' · ' + esc(k.note) : ''}</small></span><span class="chev">›</span></button>`).join('')}</div>` : '<p class="empty">Nothing added yet.</p>'}</section>`;
-    },
   };
 
   // Trend line. The first and last dates and the latest value are written out.
@@ -184,14 +168,21 @@ export function createLife(ctx) {
       <text class="tick" x="0" y="127">${pts.length > 1 ? short(pts[0][0]) : ''}</text><text class="tick" x="${Wd}" y="127" text-anchor="end">${short(last[0])}</text></svg></div>`;
   }
 
-  // One tap from the Home screen is all a day needs.
-  function homeCard() {
-    if (!plan()) return '';
-    const t = today(), id = ctx.meId(), list = P.due(t, own(id)), is = doneFn(id);
-    if (!list.length) return '';
-    const w = weekOf(id, P.monday(t));
-    return `<div class="list card">${list.map(h => `<button class="row lf-row ${is(t, h) ? 'on' : ''}" data-act="lf-quick" data-h="${h}" aria-pressed="${is(t, h)}">${TICK}
-      <span class="row-main"><b>${esc(h === 'gym' ? `Workout: ${P.planFor(t)[0]}` : P.H[h].n)}</b><small>${is(t, h) ? `Done. ${w.done} of ${w.total} this week` : 'Tap when done'}</small></span></button>`).join('')}</div>`;
+  // Made-up habits, check-ins and goals for the demo.
+  async function seedDemo() {
+    const [a, b] = members(), t = today(), mon = P.monday(t);
+    await change('plan', { type: 'lifePlan' }, r => ({
+      ...r, habits: { [a.id]: ['gym', 'guitar', 'career'], [b.id]: ['gym', 'camera'] }, goalsFor: a.id, times: {},
+      goals: [['January to March', [['Fitness', 'Work out 5 days a week'], ['Guitar', 'Play two songs all the way through']]],
+        ['April to June', [['Fitness', 'Hold a 45 second plank']]], ['July to September', [['Career', 'Finish one course']]], ['October to December', [['Fitness', 'Keep 3 workouts a week']]]],
+    }));
+    for (const [m, skip] of [[a, 3], [b, 2]]) {
+      for (let d = mon; d < t; d = P.addDays(d, 1)) for (const h of P.due(d, own(m.id))) if (P.dow(d) !== skip) await setTick(d, m.id, h, true);
+      for (let i = 4; i > 0; i--) {
+        const week = P.addDays(mon, -7 * i);
+        await change(`check:${week}:${m.id}`, { type: 'lifeCheck', week, memberId: m.id }, r => ({ ...r, energy: [3, 4, 3, 4][4 - i], weight: (m === a ? 172 : 148) + i * 0.6, waist: (m === a ? 35 : 31) + i * 0.1 }));
+      }
+    }
   }
 
   // ---------- plan and goals ----------
@@ -236,28 +227,7 @@ export function createLife(ctx) {
   }
 
   // ---------- wedding fund ----------
-  const fund = () => store.all('fund')[0] || {};
-  const deposits = () => store.all('contribution').filter(k => k.fund === 'wedding').sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
-  const fundTotal = () => M.toCents(fund().start || 0) + deposits().reduce((a, k) => a + M.usdCents(k.amount, k.currency, k.rate), 0);
-
-  function fundGoalSheet() {
-    const f = fund();
-    openSheet(`${sheetHead('Wedding fund goal')}<form id="f-fgoal">
-      <label>Goal (USD)<input name="goal" inputmode="decimal" required value="${f.goal ?? ''}"></label>
-      <label>Already saved before using this (USD)<input name="start" inputmode="decimal" value="${f.start ?? ''}" placeholder="0.00"></label>
-      <p class="hint">“Already saved” isn’t counted as this month’s savings.</p>
-      <label>Target date<input type="date" name="date" value="${f.date ?? ''}"></label>
-      <p class="err"></p><button class="primary">Save goal</button></form>`);
-    bindForm('f-fgoal', async fd => {
-      const goal = parseNum(fd.goal), start = fd.start ? parseNum(fd.start) : 0;
-      if (!(goal > 0)) throw new Error('Enter a goal amount.');
-      if (!(start >= 0)) throw new Error("The amount already saved doesn't look right.");
-      await change('fund:wedding', { type: 'fund' }, r => ({ ...r, goal, start, date: fd.date || null }));
-      closeSheet();
-      toast('Goal saved');
-    });
-  }
-
+  // No longer offered, but entries made earlier still count as savings and can be opened from Money → Savings.
   function depositSheet(existing) {
     const f = existing || { amount: '', currency: 'USD', memberId: ctx.meId(), date: today(), note: '' };
     openSheet(`${sheetHead(existing ? 'Wedding fund entry' : 'Add to the wedding fund')}<form id="f-dep">
@@ -367,8 +337,6 @@ export function createLife(ctx) {
     'lf-now': go(() => { S.date = null; }),
     'lf-who': go(d => { S.who = d.id; }),
     'lf-tick': d => { const s = date(), id = who(); return setTick(s, id, d.h, !doneFn(id)(s, d.h)); },
-    // From the Home screen: always today, always you.
-    'lf-quick': d => setTick(today(), ctx.meId(), d.h, !doneFn(ctx.meId())(today(), d.h)),
     // Copies last session's numbers into the exercises you haven't filled in yet.
     'lf-same': () => {
       const s = date(), id = who(), n = P.setCount(s);
@@ -384,8 +352,6 @@ export function createLife(ctx) {
     'lf-energy': d => { const w = P.monday(date()), id = who(); return change(`check:${w}:${id}`, { type: 'lifeCheck', week: w, memberId: id }, r => ({ ...r, energy: Number(d.v) })); },
     'lf-plan': planSheet,
     'lf-goals': goalsSheet,
-    'fund-goal': fundGoalSheet,
-    'fund-add': () => depositSheet(),
     'lf-watch': watchSheet,
     'lf-copy': async () => {
       const t = document.getElementById('w-link');
@@ -437,9 +403,9 @@ export function createLife(ctx) {
     }
   }
 
-  const SUBS = [['today', 'Today'], ['checkin', 'Check-in'], ['progress', 'Progress'], ['fund', 'Wedding']];
+  const SUBS = [['today', 'Today'], ['checkin', 'Check-in'], ['progress', 'Progress']];
   return {
-    actions, wire, importWatch, depositSheet, homeCard,
+    actions, wire, importWatch, depositSheet, seedDemo,
     view: () => `<div class="chips lf-subs">${SUBS.map(([v, l]) => `<button data-act="lf-sub" data-v="${v}" class="${S.sub === v ? 'on' : ''}">${l}</button>`).join('')}</div>${plan() ? '' : setupCard()}${VIEWS[S.sub]()}`,
     reset() { Object.assign(S, { sub: 'today', date: null, who: null }); },
   };

@@ -1,7 +1,8 @@
 // Local cache in IndexedDB. Rows are stored exactly as synced: encrypted.
 // row = { id, data (ciphertext), ts (client modified ms), dirty (needs upload) }
 
-const DB_NAME = 'our-budget';
+import { DB_NAME } from './env.js';
+
 let dbp;
 
 function db() {

@@ -6,22 +6,27 @@ A private budgeting and bill-splitting app for two people. You add it to your iP
 - **Nothing gets linked.** No cards, no banks, no Splitwise. You type expenses in or scan a receipt.
 - **Receipt scanning happens on your phone.** The photo never gets uploaded anywhere.
 - **Face ID unlock.** You enter the passphrase once on each phone and use Face ID after that (needs iOS 18 or newer).
+- **A percentage plan each.** Split your take-home pay into essentials, wants, investments and savings. Home shows what you have left to spend and a bar for each part, and each phone shows its owner's plan. Shared costs count by each person's share. Changing a plan doesn't change earlier months.
+- **One number on Home.** Above those bars, then who owes whom and your latest expenses. Details are under Money, in four parts: Expenses, Budget, Settle up and Savings.
+- **Quick add.** Type the amount, tap a category, tap Add. It assumes today, paid by you, split 50/50. Anything else is under *More options*.
 - **Splitting is built in.** Mark each expense as shared (50/50 or a custom split) or personal. The app keeps a running "who owes whom" total and lets you record payments to settle up.
 - **Split bills.** One receipt with both your things on it? Choose *For → Separate items* and type each person's part, tax included. Anything left is shared 50/50.
-- **Refunds.** Open the purchase and tap *Add a refund*. It lowers the month you bought it in and updates who owes whom. If the money came back in a later month, that month's Activity lists it too, for tracking only.
-- **Projects (Budgets tab).** Track what home improvement, plants and so on have cost. A project is yours, your partner's, or joint (split equally), and still counts in your monthly spending.
+- **Refunds.** Open the purchase and tap *Add a refund*. It lowers the month you bought it in and updates who owes whom. If the money came back in a later month, that month's Expenses list shows it too, for tracking only.
+- **Projects (Money → Budget).** Track what home improvement, plants and so on have cost. A project is yours, your partner's, or joint (split equally), and still counts in your monthly spending.
 - **Daily reminder.** A notification at 9pm, or any time you pick (optional, see below).
-- **Fitness.** A 2027 workout plan with weights and reps, habits, a weekly barbell you both fill, check-ins, progress charts, quarterly goals and a wedding fund. Apple Watch workouts can check themselves off (optional, see below).
+- **Fitness.** A 2027 workout plan with weights and reps, habits, a weekly barbell you both fill, check-ins, progress charts and quarterly goals. Apple Watch workouts can check themselves off (optional, see below).
 - **Gifts.** Tick *Gift: hide from…* on an expense and your partner's app never shows it, not even in the totals.
 - **USD and INR.** Enter expenses in either currency. Budgets and totals show in USD, using the daily rate or a fixed rate you set.
-- **Monthly limits.** Set shared limits per category, plus personal limits for each of you.
+- **Limits (optional).** One shared limit for the month, or limits per category.
 - **Recurring expenses.** Rent and subscriptions are added automatically each month. You can edit any month's amount.
 - **Import from a CSV (Settings → Import expenses).** Bring in a spreadsheet or a bank download. You check every line first, anything already imported is skipped, and you can undo your last import.
-- **Income & savings (Money tab).**
+- **Income & savings (Money → Savings).**
   - **Paychecks:** each one has the full pay stub breakdown (gross, 401k, taxes, health insurance, other deductions, take-home, employer match). Regular paychecks are added automatically, monthly or every 2 weeks, and any single one can be edited.
   - **Extra income:** added separately for each of you.
   - **Savings:** log transfers to brokerage, savings and India investments. The 401k and employer match from paychecks count automatically.
   - **Summary:** monthly cash flow (take-home − spending − savings = left over), savings rate, and net worth over time from the account balances you enter.
+
+> **Trying the new layout:** the copy at `/simple/` uses your real budget, next to the current app. Run on your own computer (`localhost`), the app opens with sample data instead and can't sync. See [`js/env.js`](js/env.js).
 
 ## What each service can see
 
@@ -80,7 +85,7 @@ Your data isn't in these files, so replacing them doesn't touch it. **Don't** us
 
 1. In the app: **Settings → Backup → Export encrypted backup**, and save the file.
 2. On GitHub, open your repo → **Add file → Upload files**, and drag in everything inside this folder, replacing the old files. Click **Commit changes**.
-3. Wait about 2 minutes. On **both** phones, close the app fully and open it again. You should see a **Fitness** tab, and **Projects** under *Budgets*. Update both phones before adding anything new, because the old version doesn't understand it.
+3. Wait about 2 minutes. On **both** phones, close the app fully and open it again. You should see a **Fitness** tab, and **Projects** under *Money → Budget*. Update both phones before adding anything new, because the old version doesn't understand it.
 
 To undo, put the old files back. Entries stay, but the old version ignores refunds and shows split bills as 50/50.
 
