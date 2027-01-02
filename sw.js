@@ -1,9 +1,11 @@
 // Offline support. Network-first for the app's own files, falling back to cache.
 // Never touches Supabase or exchange-rate requests.
-const CACHE = 'our-budget-v10';
+// The copy at /simple/ shares this site with the current app, so each keeps and cleans up only its own cache.
+const SIDE = self.location.pathname.includes('/simple/');
+const CACHE = 'our-budget-v11' + (SIDE ? '-simple' : '');
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/csv.js', 'js/ocr.js', 'js/reminders.js', 'js/life.js', 'js/plan.js', 'js/watch.js', 'js/store.js', 'js/sync.js',
+  'js/app.js', 'js/env.js', 'js/crypto.js', 'js/db.js', 'js/model.js', 'js/csv.js', 'js/ocr.js', 'js/reminders.js', 'js/life.js', 'js/plan.js', 'js/watch.js', 'js/store.js', 'js/sync.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
@@ -12,7 +14,7 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k.endsWith('-simple') === SIDE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

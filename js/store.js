@@ -4,6 +4,7 @@
 import { seal, open } from './crypto.js';
 import { getAllRows, putRows, getRow } from './db.js';
 import { pushRows, pullRows } from './sync.js';
+import { LS } from './env.js';
 
 let key = null;
 let syncCfg = null; // { url, key, household } or null for local-only
@@ -13,7 +14,7 @@ const listeners = new Set();
 let syncing = null;
 let syncState = { status: 'idle', error: null, last: null };
 
-const CURSOR_KEY = 'ob.cursor';
+const CURSOR_KEY = LS + 'cursor';
 
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 const emit = () => listeners.forEach(fn => fn());

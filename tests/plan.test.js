@@ -29,7 +29,3 @@ test('Watch numbers in any format', () => {
   for (const [a, b] of [['32 min', 32], ['1 hr 5 min', 65], ['0:32:10', 32], ['1:05:00', 65], ['32:10', 32], ['1920', 32], ['1,920 s', 32], ['45', 45], ['31.6', 32], ['', null], ['abc', null]]) assert.equal(P.parseMinutes(a), b, a);
   for (const [a, b] of [['210 kcal', 210], ['1,210.4 cal', 1210], ['880 kJ', 210], ['', null], ['x', null]]) assert.equal(P.parseKcal(a), b, a);
 });
-test('monthly amount to reach the fund goal', () => {
-  assert.equal(P.monthlyToGoal(1000000, '2027-01-10', '2027-05-10'), 250000);
-  assert.equal(P.monthlyToGoal(1000000, '2027-01-10', '2027-01-20'), 1000000);
-});

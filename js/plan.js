@@ -86,10 +86,3 @@ export function parseKcal(v) {
   if (!(n > 0)) return null;
   return Math.round(/kj/.test(s) ? n / 4.184 : n);
 }
-
-// What to save to reach the goal: whole months left, at least one.
-export function monthlyToGoal(leftCents, today, date) {
-  const a = D(today), b = D(date);
-  const mo = Math.max(1, (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() - (b.getDate() < a.getDate() ? 1 : 0));
-  return Math.ceil(leftCents / 100 / mo) * 100;
-}

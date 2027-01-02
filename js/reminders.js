@@ -2,8 +2,9 @@
 // Supabase learns this phone's notification address, time zone and reminder time. Nothing about your budget.
 
 import { normalizeUrl } from './sync.js';
+import { LS } from './env.js';
 
-const KEY = 'ob.reminder'; // { device, time, endpoint } on this phone only
+const KEY = LS + 'reminder'; // { device, time, endpoint } on this phone only
 export const reminderState = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
 
 export const remindersSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;

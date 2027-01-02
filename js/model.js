@@ -182,6 +182,22 @@ export function monthSummary(expenses, month, memberIds) {
   return s;
 }
 
+// The one shared limit for a month, in cents. Until it's set, the shared category limits added together stand in for it.
+export function sharedLimit(settings, categories) {
+  if (settings?.monthLimit > 0) return toCents(settings.monthLimit);
+  return categories.reduce((a, c) => a + toCents(c.limits?.shared || 0), 0);
+}
+
+// The categories you add by hand most often, for one-tap picking. `fallback` fills the gaps, `selected` is always included.
+export function quickCategories(expenses, fallback, selected, n = 5) {
+  const known = new Set(fallback), uses = {};
+  for (const e of expenses) if (!e.recurringId && known.has(e.categoryId)) uses[e.categoryId] = (uses[e.categoryId] || 0) + 1;
+  const ranked = Object.keys(uses).sort((a, b) => uses[b] - uses[a] || fallback.indexOf(a) - fallback.indexOf(b));
+  const list = [...new Set([...ranked, ...fallback])].slice(0, n);
+  if (selected && known.has(selected) && !list.includes(selected)) list[list.length - 1] = selected;
+  return list;
+}
+
 export const recurringExpenseId = (recId, month) => `exp_rec_${recId}_${month.replace('-', '')}`;
 
 // Expenses that should exist for active recurring items up to `today` but don't yet.
@@ -352,4 +368,48 @@ export function netWorthSeries(accounts, balances, endMonth, n = 12) {
     out.push({ month: m, cents: vals.reduce((s, v) => s + v.cents, 0), has: vals.length > 0 });
   }
   return out;
+}
+
+// ---------- percentage plans ----------
+//
+// Each person splits their take-home pay four ways. Records: { type: 'plan', memberId, versions: [{ from, need, want, invest, save }] }
+// where the parts are percentages adding up to 100 and `from` is the first month ('YYYY-MM') a version applies to.
+// Changing a plan adds a version, so earlier months keep the plan they had.
+
+export const PLAN_PARTS = ['need', 'want', 'invest', 'save'];
+
+export function planFor(record, month) {
+  return (record?.versions || []).filter(v => v.from <= month).sort((a, b) => b.from.localeCompare(a.from))[0] || null;
+}
+
+export function withPlanVersion(versions, v) {
+  return [...(versions || []).filter(x => x.from !== v.from), v].sort((a, b) => a.from.localeCompare(b.from));
+}
+
+// Essential or want. Used until someone chooses for a category themselves.
+const ESSENTIAL = new Set(['rent / mortgage', 'utilities', 'internet & phone', 'groceries', 'gas & transit', 'health']);
+export function categoryKind(c) {
+  if (c?.kind === 'need' || c?.kind === 'want') return c.kind;
+  return c && (c.group === 'Housing & utilities' || ESSENTIAL.has((c.name || '').trim().toLowerCase())) ? 'need' : 'want';
+}
+
+// How one person's month compares with their plan, in cents.
+//   income: their take-home for the month.  lines: expense lines (shared ones count by this person's share).
+//   kindOf(categoryId) -> 'need' | 'want'.  savedAs(contribution) -> 'invest' | 'save'.
+// A plan with only one of invest/save counts all money put away toward it.
+export function planProgress({ plan, memberId, memberIds, month, income, lines, contributions, kindOf, savedAs }) {
+  const actual = { need: 0, want: 0, invest: 0, save: 0 };
+  for (const l of lines) if (monthOf(l.date) === month) actual[kindOf(l.categoryId)] += shares(l, memberIds)[memberId] || 0;
+  const only = !plan.save ? 'invest' : !plan.invest ? 'save' : null;
+  for (const k of contributions) {
+    if (monthOf(k.date) !== month || (k.memberId !== memberId && k.memberId !== 'joint')) continue;
+    let cents = usdCents(k.amount, k.currency, k.rate);
+    if (k.memberId === 'joint') { // same rounding as cashFlow: the last person gets the odd cent
+      const part = Math.round(cents / memberIds.length);
+      cents = memberIds.indexOf(memberId) === memberIds.length - 1 ? cents - part * (memberIds.length - 1) : part;
+    }
+    actual[only || savedAs(k)] += cents;
+  }
+  const target = Object.fromEntries(PLAN_PARTS.map(p => [p, Math.round((income * (plan[p] || 0)) / 100)]));
+  return { income, target, actual, combined: !!only, left: target.need + target.want - actual.need - actual.want };
 }
